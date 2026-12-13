@@ -22,11 +22,18 @@ def _freecad_bin():
     env = os.environ.get("FREECAD_BIN")
     if env:
         return env
+    # Prefer the install whose interpreter is running us: a FreeCAD.pyd built
+    # for another Python version will not load.
+    exe_bin = os.path.dirname(os.path.realpath(getattr(sys, "_base_executable", sys.executable)))
+    if os.path.isfile(os.path.join(exe_bin, "FreeCAD.pyd")):
+        return exe_bin
     for path in _CANDIDATES:
         if os.path.isdir(path):
             return path
-    for path in sorted(glob.glob(r"C:\Program Files\FreeCAD*\bin"), reverse=True):
-        return path
+    for drive in "CDE":
+        found = sorted(glob.glob(drive + r":\Program Files\FreeCAD*\bin"), reverse=True)
+        if found:
+            return found[0]
     return None
 
 

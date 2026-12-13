@@ -5,7 +5,7 @@ FreeCAD**, not assumed. Shared plan: `../workspaces/freecad-mods-PLAN.md`.
 
 ## Why this exists
 
-On FreeCAD 1.1.1, with nothing installed:
+On FreeCAD 1.1.1 and 26.3 (OCCT 8.0.2), with nothing installed:
 
 ```python
 b = Part.makeBox(10, 10, 10)
@@ -108,7 +108,8 @@ surface-built path cannot serve the case acceptably.
 
 ## Tests
 
-`.venv/Scripts/python -m pytest tests -q` — **13 passing.**
+`.venv-263/Scripts/python -m pytest tests -q` (26.3, primary) and
+`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **13 passing on both.**
 `test_strategies.py::test_solver_never_returns_an_invalid_shape` sweeps the whole
 corpus and is the invariant that matters most.
 

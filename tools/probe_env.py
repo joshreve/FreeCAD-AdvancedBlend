@@ -14,10 +14,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-#: Observed on FreeCAD 1.1.1 (build 0108fd4b4, 2026-04-14).
+#: Observed on FreeCAD 26.3.0 (build 20261203). 1.1.1 differed only in
+#: python 3.11.14 and pyside 6.8.3.
 BASELINE = {
-    "python": "3.11.14",
-    "pyside": "6.8.3",
+    "python": "3.13.18",
+    "pyside": "6.11.3",
     "makeFillet_overloads": 2,
     "oversized_fillet_is_silently_invalid": True,
     "partfillet_accepts_per_edge_radii": True,
@@ -32,9 +33,12 @@ def _section(title):
 
 
 def main():
-    import Part
-
+    # FreeCAD must come first: from 26.3, Part lives in lib/ and is only on
+    # sys.path once FreeCAD has initialised.
+    # isort: off
     import FreeCAD
+    import Part
+    # isort: on
 
     findings = {}
 
@@ -56,7 +60,13 @@ def main():
 
     _section("GATE 1 - fillet API surface")
     doc = (Part.Shape.makeFillet.__doc__ or "")
-    overloads = doc.count("makeFillet(")
+    # Count distinct parameter lists, not occurrences: 26.3 prepends typed
+    # signatures to the legacy docstring, so each form appears twice.
+    import re
+    overloads = len({
+        tuple(p.split(":")[0].strip() for p in args.split(",") if p.strip() not in ("", "/"))
+        for args in re.findall(r"makeFillet\(([^)]*)\)", doc)
+    })
     print("makeFillet overloads:", overloads)
     print(doc.strip())
     findings["makeFillet_overloads"] = overloads
