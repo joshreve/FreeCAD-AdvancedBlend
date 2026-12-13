@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+  <name>Blend</name>
+  <description>
+    Advanced blend and fillet tools. Checks whether a radius can fit before
+    building, validates results properly instead of trusting OCCT's success flag,
+    searches construction strategies when the direct build fails, and reports
+    which edge is at fault and the largest radius it can take.
+  </description>
+  <version>0.1.0</version>
+  <date>2026-12-12</date>
+  <maintainer email="j.a.shreve@gmail.com">Shreve</maintainer>
+  <license file="LICENSE">LGPL-2.1-or-later</license>
+  <url type="repository" branch="main">https://github.com/REPLACE_ME/freecad-blend</url>
+  <url type="readme">https://github.com/REPLACE_ME/freecad-blend/blob/main/README.md</url>
+  <url type="bugtracker">https://github.com/REPLACE_ME/freecad-blend/issues</url>
+  <icon>freecad/blend/resources/icons/blend.svg</icon>
+  <tag>fillet</tag>
+  <tag>blend</tag>
+  <tag>part</tag>
+
+  <content>
+    <workbench>
+      <classname>BlendWorkbench</classname>
+      <subdirectory>./</subdirectory>
+      <icon>freecad/blend/resources/icons/blend.svg</icon>
+      <freecadmin>1.1.0</freecadmin>
+    </workbench>
+  </content>
+</package>
