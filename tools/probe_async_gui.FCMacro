@@ -1,0 +1,171 @@
+"""GUI probe: which thread runs execute() and observers under async recompute.
+
+Plan §1 item 7. Needs the GUI, so it is not part of probe_env.py. Run with:
+
+    "E:\\Program Files\\FreeCAD 26.3\\bin\\FreeCAD.exe" --safe-mode tools/probe_async_gui.FCMacro
+
+--safe-mode keeps it off the real profile. It writes probe_async_gui.json to the
+temp directory, plus a stack dump there if it hangs, and exits on its own.
+Results for 26.3 are recorded in docs/ENVIRONMENT.md.
+"""
+import faulthandler
+import json
+import os
+import tempfile
+import threading
+import time
+import traceback
+
+import FreeCAD
+import FreeCADGui
+from PySide6 import QtCore, QtWidgets
+
+OUT = os.path.join(tempfile.gettempdir(), "probe_async_gui.json")
+MAIN = threading.get_ident()
+R = {"freecad": ".".join(FreeCAD.Version()[:3])}
+_STACKS = open(OUT.replace(".json", "_stacks.txt"), "w")
+faulthandler.dump_traceback_later(150, exit=False, file=_STACKS)
+
+
+def save(stage):
+    R["stage"] = stage
+    with open(OUT, "w") as f:
+        json.dump(R, f, indent=1)
+
+
+def tag():
+    return "main" if threading.get_ident() == MAIN else "worker"
+
+
+def touched(doc):
+    return sum("Touched" in o.State for o in doc.Objects)
+
+
+def pump(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        QtWidgets.QApplication.processEvents()
+        time.sleep(0.01)
+
+
+class Plain:
+    def __init__(self):
+        self.seen = set()
+
+    def execute(self, obj):
+        self.seen.add(tag())
+        time.sleep(0.1)
+
+
+class OptIn(Plain):
+    """Does defining the C++ hook's name opt a Python feature into async?"""
+
+    def supportsAsyncRecompute(self, *args):
+        return True
+
+
+class Observer:
+    def __init__(self):
+        self.threads = set()
+
+    def slotRecomputedObject(self, obj):
+        self.threads.add(tag())
+
+    def slotChangedObject(self, obj, prop):
+        if prop == "Shape":
+            self.threads.add(tag())
+
+
+def mixed_document(obs):
+    """Native features plus Python features."""
+    doc = FreeCAD.newDocument("mixed")
+    box = doc.addObject("Part::Box", "Box")
+    fillet = doc.addObject("Part::Fillet", "Fillet")
+    fillet.Base = box
+    fillet.Edges = [(i, 1.0, 1.0) for i in range(1, 13)]
+    proxies = {}
+    for name, cls in (("Plain", Plain), ("OptIn", OptIn)):
+        doc.addObject("Part::FeaturePython", name).Proxy = proxies.setdefault(name, cls())
+    doc.recompute()
+
+    box.Length = box.Length.Value + 1
+    for name in proxies:
+        doc.getObject(name).touch()
+    obs.threads.clear()
+    start = time.monotonic()
+    FreeCADGui.runCommand("Std_Refresh", 0)
+    R["mixed"] = {
+        "refresh_returned_s": round(time.monotonic() - start, 3),
+        "touched_on_return": touched(doc),
+        "execute_threads": {k: sorted(p.seen) for k, p in proxies.items()},
+        "observer_threads": sorted(obs.threads),
+    }
+    FreeCAD.closeDocument(doc.Name)
+
+
+def native_document(obs):
+    """Only native features: nothing forces a synchronous fallback."""
+    doc = FreeCAD.newDocument("native")
+    boxes = []
+    for i in range(40):
+        b = doc.addObject("Part::Box", "B%d" % i)
+        c = doc.addObject("Part::Cylinder", "C%d" % i)
+        c.Radius, c.Height = 3, 30
+        cut = doc.addObject("Part::Cut", "Cut%d" % i)
+        cut.Base, cut.Tool = b, c
+        f = doc.addObject("Part::Fillet", "F%d" % i)
+        f.Base = cut
+        f.Edges = [(j, 0.5, 0.5) for j in range(1, 9)]
+        boxes.append(b)
+
+    start = time.monotonic()
+    doc.recompute()
+    R["native_python_recompute"] = {
+        "returned_s": round(time.monotonic() - start, 2),
+        "touched_on_return": touched(doc),
+    }
+
+    for b in boxes:
+        b.Length = b.Length.Value + 1
+    obs.threads.clear()
+    start = time.monotonic()
+    FreeCADGui.runCommand("Std_Refresh", 0)
+    returned = round(time.monotonic() - start, 3)
+    on_return = touched(doc)
+    while touched(doc) and time.monotonic() - start < 90:
+        pump(0.2)
+    R["native_gui_refresh"] = {
+        "returned_s": returned,
+        "touched_on_return": on_return,
+        "completed_s": round(time.monotonic() - start, 1),
+        "observer_threads": sorted(obs.threads),
+    }
+    # Closing while an async recompute is still running hung for over four
+    # minutes on 26.3, so this only ever closes after completion.
+    save("closing native document")
+    start = time.monotonic()
+    FreeCAD.closeDocument(doc.Name)
+    R["native_close_after_completion_s"] = round(time.monotonic() - start, 2)
+
+
+def run():
+    try:
+        params = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Document")
+        R["EnableAsyncRecompute_default"] = params.GetBool("EnableAsyncRecompute", True)
+        params.SetBool("EnableAsyncRecompute", True)
+        obs = Observer()
+        FreeCAD.addDocumentObserver(obs)
+        save("mixed")
+        mixed_document(obs)
+        save("native")
+        native_document(obs)
+        FreeCAD.removeDocumentObserver(obs)
+        R.pop("stage", None)
+    except Exception:
+        R["error"] = traceback.format_exc()
+    save("done")
+    print(json.dumps(R, indent=1))
+    os._exit(0)
+
+
+QtCore.QTimer.singleShot(1500, run)

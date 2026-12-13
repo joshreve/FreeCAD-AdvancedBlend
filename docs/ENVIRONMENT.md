@@ -30,6 +30,61 @@ present; `Part::Fillet`, `Part::Chamfer`, `Surface::Filling`, `Surface::GeomFill
 
 
 
+## Async recompute (plan §1 item 7)
+
+Measured with `tools/probe_async_gui.FCMacro` in the 26.3 GUI, `--safe-mode`.
+`EnableAsyncRecompute` defaults to **on**.
+
+| Case | Result |
+|---|---|
+| `doc.recompute()` called from Python | **Synchronous**, main thread, even in a native-only document (160 objects: 2.1 s, nothing left touched) |
+| GUI recompute (Std_Refresh) in a document with **any** Python feature | Falls back to **synchronous**; every `execute()` on the main thread |
+| `supportsAsyncRecompute()` defined on a Python proxy | **Ignored.** Still main thread, still synchronous: Python features cannot opt in |
+| GUI recompute in a **native-only** document | **Asynchronous.** Returns in 1 ms with all 40 changed objects still `Touched`; done 11.6 s later |
+| Document observer callbacks, in every case | **Main thread**, including during an async recompute |
+| `closeDocument` while an async recompute is still running | **Hangs** (still blocked after 4 minutes; killed). After completion it takes 0.2 s |
+
+What it means:
+
+- **freecad-kids** writes only native objects, so its documents *do* recompute in
+  the background when the GUI triggers it. Never close, reload or replace a
+  document until it has no `Touched` objects, and never assume shapes are current
+  right after a GUI recompute: react to observer callbacks, which arrive on the
+  main thread and are safe for Qt. Kids' own `doc.recompute()` calls are
+  synchronous, so place-then-read is fine.
+- **freecad-blend**: `execute()` on a FeaturePython always runs on the main
+  thread, so "No Qt from `execute()`" is defensive rather than required. The real
+  cost is wider: **one recorded-blend FeaturePython makes the user's whole
+  document recompute synchronously.** That is one more reason to prefer the
+  native `Part::Fillet` path.
+
+## Addon Manager metadata (plan §1 item 8)
+
+Read from 26.3's own `Mod/AddonManager/addonmanager_metadata.py`, and both
+`package.xml` files parsed with its `MetadataReader`: both parse cleanly.
+
+- **Accepted tags:** `name`, `date`, `description`, `type`, `icon`, `classname`,
+  `subdirectory`, `version`, `freecadmin`, `freecadmax`, `pythonmin`, `tag`, `file`,
+  `maintainer`, `author`, `license`, `url`, `depend`, `conflict`, `replace`,
+  `content`. `depend` takes `version_lt/lte/eq/gte/gt`, `condition`, `optional` and
+  `type` attributes.
+- **Version gate:** an entry applies when `freecadmin <= running <= freecadmax`, and
+  a missing bound counts as "any". Ours sets `freecadmin` 1.1.0 only on the
+  workbench entry, not at the package level. Both suites pass on 1.1.1, so 1.1.0
+  is defensible.
+- **Python dependencies:** pip may install only packages pinned in FreeCAD's
+  vetted constraints file for the running Python minor version
+  (`FreeCAD/Addons/Data/Python/{version}/constraints.txt`); no other source is
+  consulted. We have zero runtime dependencies, which keeps us clear of it.
+- **Loading:** the 26.3 GUI loader still does
+  `importlib.import_module(f"{mod}.init_gui")`, so the `freecad/<name>/init_gui.py`
+  namespace layout is supported. Not yet proven by a real GUI load: that is the
+  `Mod` symlink step.
+- The repository URLs in `package.xml` are still `REPLACE_ME` until the GitHub
+  repos exist.
+
+## Probe output
+
 ```
 Build
 -----

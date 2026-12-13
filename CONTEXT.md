@@ -101,8 +101,10 @@ surface-built path cannot serve the case acceptably.
 1. Never return an invalid shape to a document. Fail loudly with a reason.
 2. Never trust OCCT's success flag.
 3. Never reuse a maker after a failed build.
-4. **No Qt from `execute()`** — 26.3 recomputes in the background, so it may not
-   be the GUI thread.
+4. **No Qt from `execute()`.** On 26.3 a FeaturePython `execute()` always runs on
+   the main thread, so this rule is defensive. Note the cost, though: one
+   recorded-blend FeaturePython makes the user's *whole* document recompute
+   synchronously. Prefer the native `Part::Fillet` path. See `docs/ENVIRONMENT.md`.
 5. Pre-flight REFUSE is for crash-likely only. A false refusal is its own failure
    mode; let validation arbitrate everything else.
 
