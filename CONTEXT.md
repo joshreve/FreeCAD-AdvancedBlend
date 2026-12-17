@@ -217,6 +217,9 @@ request, so OK straight after Check does not solve again.
 Fingerprint: five points along each edge (`Fingerprints`, hidden). A lost edge is
 re-found as the edges lying on a B-spline through them (`geometry.locate`). A
 recovered edge keeps its old fingerprint; its pieces need not touch.
+Editing (`panel.model_for`) lists a recovered edge as its pieces, under their
+current names, and OK writes those back (`Model.write_to`), so the link heals
+instead of dropping the edge (probed: `?Edge7` -> Edge6, Edge10).
 
 `execute()` tries last time's winning `Strategy` first, raises with
 `strategies.explain` on failure (so the object shows the error), and writes

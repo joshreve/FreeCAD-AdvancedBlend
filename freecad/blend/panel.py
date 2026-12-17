@@ -178,6 +178,17 @@ class Model:
     def as_asked(self):
         self.accepted = ""
 
+    def write_to(self, blend):
+        """Store the rows on an AdvancedBlend (its next recompute builds them)."""
+        blend.Edges = (self.base, self.names())
+        blend.Radii = [row.radius for row in self.rows]
+        blend.EndRadii = [row.end if row.end is not None else row.radius
+                          for row in self.rows]
+        blend.Laws = [geometry.Law(row.law).format() if row.law else ""
+                      for row in self.rows]
+        blend.Section = "Smooth (G2)" if self.section == geometry.G2 else "Circular"
+        blend.Accept = self.accepted
+
 
 class Report:
     """What a check found, worded for the person looking at it."""
@@ -522,15 +533,7 @@ class TaskPanel:
             feature.write(doc, self.model.base, self.model.specs(), report.attempts,
                           native=native, accept=self.model.accepted)
         else:
-            self.blend.Edges = (self.model.base, self.model.names())
-            self.blend.Radii = [row.radius for row in self.model.rows]
-            self.blend.EndRadii = [row.end if row.end is not None else row.radius
-                                   for row in self.model.rows]
-            self.blend.Laws = [geometry.Law(row.law).format() if row.law else ""
-                               for row in self.model.rows]
-            self.blend.Section = "Smooth (G2)" if self.model.section == geometry.G2 \
-                else "Circular"
-            self.blend.Accept = self.model.accepted
+            self.model.write_to(self.blend)
             doc.recompute()
         doc.commitTransaction()
         self._close()
@@ -590,16 +593,30 @@ def open_for(base, names, radius):
     return panel
 
 
-def edit(blend):
-    import FreeCADGui
+def model_for(blend):
+    """A :class:`Model` holding what an AdvancedBlend blends now.
+
+    An edge the link lost upstream (``?Edge7``) is listed as the pieces its
+    fingerprint finds, under their current names, so OK writes them back
+    instead of forgetting it.
+    """
+    from freecad.blend import advanced
 
     base, names = blend.Edges
-    model = Model(base, [n for n in names if not n.startswith("?")])
+    try:
+        found, _, _ = advanced.resolve(base.Shape, list(names), list(blend.Fingerprints))
+    except RuntimeError:
+        found = [(i, e) for i, n in enumerate(names)
+                 if (e := advanced._by_name(base.Shape, n)) is not None]
+    model = Model(base, [])
     ends = list(blend.EndRadii)
     laws = list(getattr(blend, "Laws", []))
     model.section = geometry.G2 if getattr(blend, "Section", "") == "Smooth (G2)" \
         else geometry.CIRCULAR
-    for i, row in enumerate(model.rows):
+    for i, edge in found:
+        if not model.add(model._name(edge)):
+            continue
+        row = model.rows[-1]
         if i < len(blend.Radii):
             row.radius = blend.Radii[i]
         if i < len(ends) and abs(ends[i] - row.radius) > 1e-12:
@@ -607,6 +624,12 @@ def edit(blend):
         law = geometry.Law.parse(laws[i]) if i < len(laws) else None
         row.law = law.points if law else None
     model.accepted = getattr(blend, "Accept", "")
-    panel = TaskPanel(model, blend)
+    return model
+
+
+def edit(blend):
+    import FreeCADGui
+
+    panel = TaskPanel(model_for(blend), blend)
     FreeCADGui.Control.showDialog(panel)
     return panel

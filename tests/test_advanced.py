@@ -164,3 +164,26 @@ def test_a_radius_law_with_a_g2_section_is_parametric(doc):
     blend.Laws = ["0:1, 0.5:2, 1:1"]
     doc.recompute()
     assert blend.Shape.Volume > first  # a smaller bulge removes less
+
+
+def test_editing_keeps_an_edge_the_link_lost(doc):
+    import FreeCAD
+    from freecad.blend import advanced, panel
+
+    cut, cyl = _cut_box(doc)
+    blend = advanced.create(doc, cut, [(_front_top(cut.Shape)[0], 1.5)])
+    cyl.Placement.Base = FreeCAD.Vector(10, 0, 0)  # splits that edge
+    doc.recompute()
+    assert blend.Edges[1][0].startswith("?")
+
+    model = panel.model_for(blend)
+    pieces = _front_top(cut.Shape)
+    assert sorted(model.names()) == sorted(
+        "Edge%d" % i for i, e in enumerate(cut.Shape.Edges, 1)
+        if any(e.isSame(p) for p in pieces))
+    assert all(row.radius == 1.5 for row in model.rows)
+
+    model.write_to(blend)  # what OK does
+    doc.recompute()
+    assert not any(n.startswith("?") for n in blend.Edges[1])
+    assert "Invalid" not in blend.State and _rounded_along_front_top(blend.Shape, 1.5)
