@@ -37,10 +37,13 @@ jobs:
       options: --user root
     steps:
       - uses: actions/checkout@v4
+      - name: Locate FreeCAD
+        run: |
+          python3 -c "import FreeCAD; print(FreeCAD.Version())" ||           echo "FREECAD_BIN=/usr/lib/freecad/lib" >> $GITHUB_ENV
       - name: Score the corpus
-        run: python3 corpus/run.py | tee corpus-result.txt
+        run: python3 corpus/run.py --write | tee corpus-result.txt
       - name: Publish the pass rate
-        run: cat corpus-result.txt >> $GITHUB_STEP_SUMMARY
+        run: cat corpus/RESULTS.md >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with:
           name: corpus-result

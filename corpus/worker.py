@@ -9,6 +9,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# -I ignores PYTHONPATH, so find FreeCAD the way tests/conftest.py does: from
+# FREECAD_BIN (environment variables other than PYTHON* still reach us), else
+# the usual Linux install folders.
+for _folder in (os.environ.get("FREECAD_BIN"), "/usr/lib/freecad/lib",
+                "/usr/lib/freecad-python3/lib"):
+    if _folder and os.path.isdir(_folder) and _folder not in sys.path:
+        sys.path.append(_folder)
+
 
 def stock(shape, specs):
     """What a FreeCAD user gets: a Part::Fillet feature, one maker, per-edge radii.
