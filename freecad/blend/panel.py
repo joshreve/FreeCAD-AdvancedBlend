@@ -39,6 +39,7 @@ class Model:
         self.base = base
         self.section = geometry.CIRCULAR
         self.accepted = ""  # an approximate bridge chosen from the suggestions
+        self._last = None  # (request, Report) of the last check
         self.rows = []
         for name in names:
             self.add(name, radius)
@@ -122,9 +123,23 @@ class Model:
         When nothing exact can be built, the report carries the bridges'
         suggestions (``bridge.suggest``), for the person to choose from.
         """
-        from freecad.blend import bridge, isolation, strategies, validate
+        from freecad.blend import isolation
 
         mode = isolation.AUTO if mode is None else mode
+        key = self._key(mode)
+        if self._last is not None and self._last[0] == key:
+            return self._last[1]  # OK straight after Check: do not solve twice
+        report = self._check(mode)
+        self._last = (key, report)
+        return report
+
+    def _key(self, mode):
+        rows = [(r.name, r.radius, r.end, r.law) for r in self.rows]
+        return repr((self.shape.hashCode(), rows, self.section, self.accepted, mode))
+
+    def _check(self, mode):
+        from freecad.blend import bridge, isolation, strategies, validate
+
         if not self.rows:
             return Report(None, [], [], "Pick at least one edge.")
         if self.accepted:
@@ -140,7 +155,10 @@ class Model:
         if result is not None:
             return Report(result, attempts, self.names())
         why = self.diagnose(failed=True)
-        offered = bridge.suggest(self.shape, self.specs(), names=self.names())
+        if mode == isolation.NEVER:
+            offered = bridge.suggest(self.shape, self.specs(), names=self.names())
+        else:
+            offered = isolation.suggest(self.shape, self.specs(), names=self.names())
         return Report(result, attempts, self.names(), why=why, suggestions=offered)
 
     def apply(self, suggestion):

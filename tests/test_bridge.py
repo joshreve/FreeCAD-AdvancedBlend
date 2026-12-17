@@ -232,3 +232,17 @@ def test_expand_says_why_a_bridge_stays(doc):
     fillet, why = feature.expand(blend)
     assert fillet is None and "cliff" in why
     assert doc.getObject(blend.Name) is not None
+
+
+def test_ok_after_check_does_not_solve_again(doc, monkeypatch):
+    from freecad.blend import isolation, panel
+
+    part, names = _rib(doc)
+    model = panel.Model(part, names, radius=0.5)
+    first = model.check(isolation.NEVER)
+    calls = []
+    monkeypatch.setattr(isolation, "choose", lambda *a, **k: calls.append(1) or (None, []))
+    assert model.check(isolation.NEVER) is first and calls == []
+    model.rows[0].radius = 0.4
+    model.check(isolation.NEVER)
+    assert calls == [1]

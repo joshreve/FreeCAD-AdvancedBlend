@@ -97,3 +97,39 @@ def test_a_radius_law_crosses_to_the_worker():
 
     assert result is not None, attempts
     assert attempts[-1].name == "surface_built"
+
+
+def test_the_worker_stays_warm_between_requests():
+    from freecad.blend import isolation
+
+    box = _box()
+    isolation.solve(box, [(box.Edges[0], 1.0)], strategies=["all_at_once"])
+    first = isolation._worker_for().proc.pid
+    isolation.solve(box, [(box.Edges[1], 1.0)], strategies=["all_at_once"])
+    assert isolation._worker_for().proc.pid == first
+
+
+def test_a_crashed_worker_is_replaced_on_the_next_request():
+    from freecad.blend import isolation
+
+    box = _box()
+    isolation.solve(box, [(box.Edges[0], 1.0)], strategies=["crashers:segfault"],
+                    extra_paths=[HERE])
+    assert not isolation._worker_for([HERE]).alive
+    result, attempts = isolation.solve(box, [(box.Edges[0], 1.0)],
+                                       strategies=["all_at_once"], extra_paths=[HERE])
+    assert result is not None and isolation._worker_for([HERE]).alive
+
+
+def test_suggestions_cross_from_the_worker():
+    from corpus import cases
+    from freecad.blend import bridge, geometry, isolation
+
+    shape, specs = cases.build("rib-top")[:2]
+    here = bridge.suggest(shape, specs)
+    there = isolation.suggest(shape, specs)
+    assert [(s.recipe, s.key, s.text) for s in there] == \
+        [(s.recipe, s.key, s.text) for s in here]
+    for a, b in zip(here, there, strict=True):
+        assert abs(a.shape.Volume - b.shape.Volume) < 1e-6
+        assert [geometry.radii(x) for x in a.specs] == [geometry.radii(x) for x in b.specs]

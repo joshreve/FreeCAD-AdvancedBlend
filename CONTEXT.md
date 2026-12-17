@@ -188,7 +188,17 @@ attempt, so when it dies the parent knows which strategy did it, records
 "crashed the geometry kernel", and starts a fresh worker on the rest. The
 parent validates whatever comes back. `choose(..., mode)` follows the `Isolate`
 preference (0 auto, 1 always, 2 never); auto isolates only requests above 80% of
-pre-flight's limit, since a worker costs a second or two to start.
+pre-flight's limit.
+
+The worker is warm: `isolation.Worker` keeps one process per session (per set
+of import paths), fed one JSON job per line, each answered and ended by `DONE`.
+A crash or timeout leaves it dead and the next job starts another. Jobs are
+`solve` and `suggest` (`isolation.suggest`: `bridge.suggest` over there,
+suggestions back as BREPs plus JSON, validated again here). The panel uses
+`isolation.suggest` unless isolation is off. Measured in the 26.3 GUI
+(`warm_probe.FCMacro`): first isolated blend 3.2 s, later ones 0.18 s; no worker
+outlives FreeCAD (its stdin closes). `Model.check` caches its last report by
+request, so OK straight after Check does not solve again.
 
 - In the GUI `sys.executable` is `FreeCAD.exe`; `python_executable()` finds the
   `python.exe` beside it (checked from `FreeCADCmd.exe`).
@@ -223,8 +233,8 @@ won (preference `PreferNative`, default on), else an AdvancedBlend. Probed in th
 undo entry, edit by double-click with base/blend visibility swapped and
 restored, smooth-run selection (8 edges), isolation from the GUI.
 
-**An isolated solve takes about 6 s from the GUI** (2-3 s headless): the
-worker's FreeCAD start-up. Auto mode only pays it near the limit.
+The first isolated solve of a session pays the worker's start-up (about 3 s
+from the GUI); later ones reuse it.
 
 ## Surface-built blends (B2)
 

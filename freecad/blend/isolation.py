@@ -10,9 +10,14 @@ knows exactly which strategy killed it, records that, and starts a fresh worker
 on the strategies that remain. Whatever comes back is validated again here:
 never trust the success flag, not even our own worker's.
 
+The worker is kept between requests (one per session, started on first use),
+so only the first pays FreeCAD's start-up; one that dies is replaced on the
+next request. Suggestions (``bridge.suggest``) run there too.
+
 BREP carries no element names, so a result from a worker is geometry only. That
 is fine for a recorded blend; a native ``Part::Fillet`` recomputes in place.
 """
+import atexit
 import json
 import os
 import subprocess
@@ -106,7 +111,7 @@ def solve(shape, specs, strategies=None, preflight=True, timeout=TIMEOUT, extra_
 
     Returns ``(shape_or_None, attempts)``.
     """
-    from freecad.blend import feasibility
+    from freecad.blend import _worker, feasibility
     from freecad.blend import strategies as solver
 
     strategies = solver.ORDER if strategies is None else strategies
@@ -124,10 +129,7 @@ def solve(shape, specs, strategies=None, preflight=True, timeout=TIMEOUT, extra_
             if not strategies:
                 return None, attempts
 
-    indices = [_index(shape, spec[0]) for spec in specs]
-    radii = [list(geometry.radii(spec)) for spec in specs]
-    laws = [[spec[1].points, spec[1].section] if geometry.is_law(spec) else None
-            for spec in specs]
+    edges, radii, laws = _worker.encode_specs(shape, specs)
     remaining = [_strategy_name(s) for s in strategies]
 
     with tempfile.TemporaryDirectory(prefix="blend-") as folder:
@@ -136,11 +138,10 @@ def solve(shape, specs, strategies=None, preflight=True, timeout=TIMEOUT, extra_
         while remaining:
             result_path = os.path.join(folder, "result-%d.brep" % len(attempts))
             job = {
-                "source": source, "result": result_path, "edges": indices,
-                "radii": radii, "laws": laws, "strategies": remaining,
+                "kind": "solve", "source": source, "result": result_path,
+                "edges": edges, "radii": radii, "laws": laws, "strategies": remaining,
             }
-            paths = [_ROOT, *extra_paths, *_freecad_paths()]
-            winner, crashed_on = _run_worker(job, paths, timeout, attempts)
+            winner, crashed_on = _run_worker(job, extra_paths, timeout, attempts)
             if winner is not None:
                 import Part
 
@@ -160,15 +161,150 @@ def solve(shape, specs, strategies=None, preflight=True, timeout=TIMEOUT, extra_
     return None, attempts
 
 
-def _index(shape, edge):
-    for index, candidate in enumerate(shape.Edges):
-        if candidate.isSame(edge):
-            return index
-    raise ValueError("edge does not belong to the shape")
+def suggest(shape, specs, names=None, timeout=TIMEOUT, extra_paths=()):
+    """``bridge.suggest`` in a worker: the candidates are OCCT builds too.
+
+    Returns the validated suggestions; none if the worker died or timed out.
+    """
+    import Part
+
+    from freecad.blend import _worker
+    from freecad.blend.bridge import Suggestion
+
+    edges, radii, laws = _worker.encode_specs(shape, specs)
+    offers = []
+    with tempfile.TemporaryDirectory(prefix="blend-") as folder:
+        source = os.path.join(folder, "source.brep")
+        shape.exportBrep(source)
+        job = {"kind": "suggest", "source": source, "edges": edges, "radii": radii,
+               "laws": laws, "names": names}
+        lines, _ = _worker_for(extra_paths).run(job, timeout)
+        for line in lines:
+            kind, _, rest = line.partition(" ")
+            if kind != "SUGG":
+                continue
+            found = json.loads(rest)
+            candidate = Part.Shape()
+            candidate.importBrep(found["shape"])
+            if not validation.validate(candidate, source=shape):
+                continue
+            offers.append(Suggestion(
+                found["recipe"], found["text"], candidate,
+                _worker.decode_specs(shape, found["edges"], found["radii"], found["laws"]),
+                found["covers"], found["key"]))
+    return offers
 
 
-def _run_worker(job, paths, timeout, attempts):
-    """Run one worker over ``job["strategies"]``.
+class Worker:
+    """One worker process, kept between jobs.
+
+    Started on first use; a job that kills it or runs out of time leaves it
+    dead, and the next job starts a fresh one.
+    """
+
+    def __init__(self, paths):
+        self.paths = list(paths)
+        self.proc = None
+        self.lines = None
+
+    @property
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self):
+        import queue
+        import threading
+
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_worker.py")
+        self.proc = subprocess.Popen(
+            [python_executable(), "-I", worker, *self.paths],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, bufsize=1, cwd=_ROOT, creationflags=flags)
+        self.lines = queue.Queue()
+        self.errors = []
+
+        def pump(stream, into, end):
+            for line in stream:
+                into(line.rstrip("\n"))
+            end()
+
+        out, err = self.lines.put, self._error
+        threading.Thread(target=pump, args=(self.proc.stdout, out, lambda: out(None)),
+                         daemon=True).start()
+        threading.Thread(target=pump, args=(self.proc.stderr, err, lambda: None),
+                         daemon=True).start()
+
+    def _error(self, line):
+        self.errors = (self.errors + [line])[-20:]
+
+    def stop(self):
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                self.proc.kill()
+                self.proc.wait()
+            self.proc = None
+
+    def run(self, job, timeout):
+        """Send ``job``; return ``(lines, ended)``.
+
+        ``ended`` is ``"done"``, ``"timeout"`` (the worker was killed) or the
+        exit code of a worker that died. ``lines`` are what it printed for this
+        job, READY and DONE left out.
+        """
+        import queue
+        import time
+
+        if not self.alive:
+            self.stop()
+            self.start()
+        deadline = time.monotonic() + timeout
+        try:
+            self.proc.stdin.write(json.dumps(job) + "\n")
+            self.proc.stdin.flush()
+        except OSError:
+            pass  # it died already: the read below sees the end
+        lines = []
+        while True:
+            try:
+                line = self.lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                self.stop()
+                return lines, "timeout"
+            if line is None:
+                code = self.proc.wait()
+                self.proc = None
+                return lines, code
+            if line == "DONE":
+                return lines, "done"
+            if line != "READY":
+                lines.append(line)
+
+
+_WORKERS = {}
+
+
+def _worker_for(extra_paths=()):
+    """The session's warm worker for these import paths."""
+    paths = (_ROOT, *extra_paths, *_freecad_paths())
+    worker = _WORKERS.get(paths)
+    if worker is None:
+        worker = _WORKERS[paths] = Worker(paths)
+    return worker
+
+
+def shutdown():
+    """Stop every warm worker (they also end when this process does)."""
+    for worker in _WORKERS.values():
+        worker.stop()
+    _WORKERS.clear()
+
+
+atexit.register(shutdown)
+
+
+def _run_worker(job, extra_paths, timeout, attempts):
+    """Run ``job["strategies"]`` in the warm worker.
 
     Appends an Attempt per strategy it reports. Returns ``(winner, stopped_on)``:
     ``winner`` names the strategy whose result was written, ``stopped_on`` the
@@ -176,21 +312,10 @@ def _run_worker(job, paths, timeout, attempts):
     """
     from freecad.blend import strategies as solver
 
-    worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_worker.py")
-    stderr = ""
-    try:
-        proc = subprocess.run(
-            [python_executable(), "-I", worker, *paths],
-            input=json.dumps(job), capture_output=True, text=True,
-            timeout=timeout, cwd=_ROOT,
-        )
-        output, ended, stderr = proc.stdout, proc.returncode, proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        output = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        ended = "timeout"
-
+    worker = _worker_for(extra_paths)
+    lines, ended = worker.run(job, timeout)
     running = None
-    for line in output.splitlines():
+    for line in lines:
         kind, _, rest = line.partition(" ")
         if kind == "START":
             running = rest
@@ -201,12 +326,16 @@ def _run_worker(job, paths, timeout, attempts):
         elif kind == "WIN":
             attempts.append(solver.Attempt(_label(rest)))
             return rest, None
+        elif kind == "ERROR":
+            attempts.append(solver.Attempt("worker", error="the worker failed: " + rest))
+            return None, None
     if running is not None:
         error = "timed out after %d s" % timeout if ended == "timeout" else CRASHED
         attempts.append(solver.Attempt(_label(running), error=error))
         return None, running
-    if ended != 0:
-        attempts.append(solver.Attempt("worker", error="the worker failed: " + _tail(stderr)))
+    if ended != "done":
+        attempts.append(solver.Attempt(
+            "worker", error="the worker failed: " + _tail("\n".join(worker.errors))))
     return None, None
 
 

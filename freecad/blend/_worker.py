@@ -1,9 +1,14 @@
-"""The far side of ``isolation``: solve one request in a throwaway process.
+"""The far side of ``isolation``: solve requests in a separate process.
 
-Takes the ``sys.path`` entries it needs as arguments and a JSON job on stdin.
-Prints ``START <strategy>`` before each attempt, then
+Takes the ``sys.path`` entries it needs as arguments, then reads jobs from
+stdin, one JSON object per line, until stdin closes. It stays alive between
+jobs, so only the first pays FreeCAD's start-up.
+
+For a ``solve`` job it prints ``START <strategy>`` before each attempt, then
 ``FAIL <strategy> <why>`` or ``WIN <strategy>`` once a result validates and has
-been written as BREP. If OCCT takes this process down, the last START says why.
+been written as BREP. For a ``suggest`` job it prints ``SUGG <json>`` per
+suggestion, its shape written as BREP. Every job ends with ``DONE``. If OCCT
+takes this process down, the last START says why.
 
 Only ``sys`` and ``os`` are imported before FreeCAD: its start-up resets modules
 imported earlier.
@@ -32,50 +37,109 @@ def _resolve(name):
     return getattr(strategies, name)
 
 
-def main():
-    _setup(sys.argv[1:])
-    raw = sys.stdin.read()
+def _say(line):
+    print(line, flush=True)
 
-    import FreeCAD  # noqa: F401, I001
-    import json
+
+def _shape(job):
     import Part
 
-    from freecad.blend import strategies, validate
-    from freecad.blend.geometry import Law
-
-    job = json.loads(raw)
     shape = Part.Shape()
     shape.importBrep(job["source"])
-    edges = shape.Edges
-    laws = job.get("laws") or [None] * len(job["edges"])
-    specs = []
-    for i, (r1, r2), law in zip(job["edges"], job["radii"], laws, strict=True):
-        if law is not None:
-            specs.append((edges[i], Law(law[0], law[1])))
-        else:
-            specs.append((edges[i], r1, r2) if r1 != r2 else (edges[i], r1))
+    return shape
 
+
+def decode_specs(shape, edges, radii, laws):
+    """Specs from the job's edge indices, radius pairs and laws."""
+    from freecad.blend.geometry import Law
+
+    all_edges = shape.Edges
+    laws = laws or [None] * len(edges)
+    specs = []
+    for i, (r1, r2), law in zip(edges, radii, laws, strict=True):
+        if law is not None:
+            specs.append((all_edges[i], Law(law[0], law[1])))
+        else:
+            specs.append((all_edges[i], r1, r2) if r1 != r2 else (all_edges[i], r1))
+    return specs
+
+
+def encode_specs(shape, specs):
+    """``(edges, radii, laws)``: the inverse of :func:`decode_specs`."""
+    from freecad.blend import geometry
+
+    edges = []
+    for spec in specs:
+        edges.append(next(i for i, e in enumerate(shape.Edges) if e.isSame(spec[0])))
+    radii = [list(geometry.radii(spec)) for spec in specs]
+    laws = [[spec[1].points, spec[1].section] if geometry.is_law(spec) else None
+            for spec in specs]
+    return edges, radii, laws
+
+
+def solve(job):
+    from freecad.blend import strategies, validate
+
+    shape = _shape(job)
+    specs = decode_specs(shape, job["edges"], job["radii"], job.get("laws"))
     for name in job["strategies"]:
-        print("START " + name, flush=True)
+        _say("START " + name)
         strategy = _resolve(name)
         if not strategies.applicable(strategy, specs):
-            print("FAIL %s not applicable" % name, flush=True)
+            _say("FAIL %s not applicable" % name)
             continue
         try:
             candidate = strategy(shape, specs)
         except Exception as exc:
-            print("FAIL %s %s" % (name, str(exc).replace("\n", " ")), flush=True)
+            _say("FAIL %s %s" % (name, str(exc).replace("\n", " ")))
             continue
         if candidate is None:
-            print("FAIL %s not applicable" % name, flush=True)
+            _say("FAIL %s not applicable" % name)
             continue
         verdict = validate.validate(candidate, source=shape, specs=specs)
         if not verdict:
-            print("FAIL %s %s" % (name, "; ".join(verdict.reasons)), flush=True)
+            _say("FAIL %s %s" % (name, "; ".join(verdict.reasons)))
             continue
         candidate.exportBrep(job["result"])
-        print("WIN " + name, flush=True)
+        _say("WIN " + name)
         return
+
+
+def suggest(job):
+    import json
+
+    from freecad.blend import bridge
+
+    shape = _shape(job)
+    specs = decode_specs(shape, job["edges"], job["radii"], job.get("laws"))
+    for n, offer in enumerate(bridge.suggest(shape, specs, names=job.get("names"))):
+        path = os.path.join(os.path.dirname(job["source"]), "suggestion-%d.brep" % n)
+        offer.shape.exportBrep(path)
+        edges, radii, laws = encode_specs(shape, offer.specs)
+        _say("SUGG " + json.dumps({
+            "recipe": offer.recipe, "text": offer.text, "key": offer.key,
+            "covers": offer.edges, "shape": path,
+            "edges": edges, "radii": radii, "laws": laws,
+        }))
+
+
+def main():
+    _setup(sys.argv[1:])
+
+    import FreeCAD  # noqa: F401, I001
+    import json
+
+    jobs = {"solve": solve, "suggest": suggest}
+    _say("READY")
+    for raw in sys.stdin:
+        if not raw.strip():
+            continue
+        job = json.loads(raw)
+        try:
+            jobs[job.get("kind", "solve")](job)
+        except Exception as exc:
+            _say("ERROR " + str(exc).replace("\n", " "))
+        _say("DONE")
 
 
 if __name__ == "__main__":
