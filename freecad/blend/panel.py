@@ -91,9 +91,29 @@ class Model:
         return [row.spec(self.section) for row in self.rows]
 
     def limits(self):
-        """Pre-flight's largest radius for each row, edges taken together."""
+        """The largest radius each row can take, the edges taken together.
+
+        Measured by the diagnosis (how far each contact line can move before it
+        runs into something) where it can be, else pre-flight's bound from the
+        neighbouring edges.
+        """
+        from freecad.blend import diagnosis
+
+        specs = self.specs()
         others = [row.edge for row in self.rows]
-        return [feasibility.max_radius(self.shape, row.edge, others) for row in self.rows]
+        limits = []
+        for row, spec in zip(self.rows, specs, strict=True):
+            fit = diagnosis.fit_radius(self.shape, spec, specs)
+            limits.append(fit if fit is not None
+                          else feasibility.max_radius(self.shape, row.edge, others))
+        return limits
+
+    def diagnose(self, failed=False):
+        """Why each row does or does not fit: one line per row that does not."""
+        from freecad.blend import diagnosis
+
+        found = diagnosis.diagnose(self.shape, self.specs(), failed)
+        return diagnosis.summary(found, self.names())
 
     def check(self, mode=None):
         """Solve as the blend would. Returns a :class:`Report`."""
@@ -103,17 +123,19 @@ class Model:
         if not self.rows:
             return Report(None, [], [], "Pick at least one edge.")
         result, attempts = isolation.choose(self.shape, self.specs(), mode)
-        return Report(result, attempts, self.names())
+        why = [] if result is not None else self.diagnose(failed=True)
+        return Report(result, attempts, self.names(), why=why)
 
 
 class Report:
     """What a check found, worded for the person looking at it."""
 
-    def __init__(self, result, attempts, names, message=None):
+    def __init__(self, result, attempts, names, message=None, why=()):
         self.result = result
         self.attempts = attempts
         self.names = names
         self._message = message
+        self.why = list(why)
 
     @property
     def ok(self):
@@ -127,6 +149,12 @@ class Report:
         return sorted({self.names[p["edge"]] for p in problems}, key=_number)
 
     def text(self):
+        text = self._text()
+        if self.why and not self.ok:
+            text += "\nWhy:\n" + "\n".join("  " + line for line in self.why)
+        return text
+
+    def _text(self):
         from freecad.blend import strategies
 
         if self._message:

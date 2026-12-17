@@ -346,8 +346,10 @@ def WALL_FOOT(shape):
 
 
 def FRONT_TOP(shape):
-    """The straight top edge along the front (y=0)."""
-    return [e for e in TOP_EDGES(shape)
+    """The straight edge along the top of the front face (y=0)."""
+    front = [f for f in shape.Faces if abs(f.BoundBox.YMax) < 1e-6]
+    top = max(front, key=lambda f: f.BoundBox.ZMax).BoundBox.ZMax
+    return [e for e in _flat_at(top)(shape)
             if abs(e.BoundBox.YMax) < 1e-6 and _curve_type(e) == "Part::GeomLine"]
 
 

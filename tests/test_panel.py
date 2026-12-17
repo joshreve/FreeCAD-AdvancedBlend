@@ -1,4 +1,5 @@
 """The blend panel's model: rows, smooth runs, and reports worth reading."""
+import pytest
 
 
 def _part(doc, shape, name="Part"):
@@ -87,7 +88,7 @@ def test_limits_take_the_other_rows_into_account(doc):
     part = _part(doc, Part.makeBox(10, 10, 10))
     alone = panel.Model(part, ["Edge1"]).limits()[0]
     together = panel.Model(part, ["Edge%d" % i for i in range(1, 13)]).limits()[0]
-    assert alone == 10.0 and together == 5.0
+    assert alone == pytest.approx(10.0) and together == pytest.approx(5.0)
 
 
 def test_a_law_row_and_a_g2_section_become_laws(doc):
