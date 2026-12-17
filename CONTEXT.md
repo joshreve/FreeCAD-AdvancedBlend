@@ -170,7 +170,7 @@ surface-built path cannot serve the case acceptably.
 ## Tests
 
 `.venv-263/Scripts/python -m pytest tests -q` (26.3, primary) and
-`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **61 passing on both.**
+`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **60 passing on both.**
 `test_strategies.py::test_solver_never_returns_an_invalid_shape` sweeps the whole
 corpus and is the invariant that matters most.
 
@@ -248,8 +248,32 @@ that reason (a law on a circle, laws meeting at a corner), stock scored n/a.
 AdvancedBlend has `Laws` (a "t:r, t:r" string per edge) and `Section`; the
 panel has a Law column and a Cross-section choice. Probed in the GUI.
 
+## Corner patches: tried, not shipped (2026-12-16)
+
+Prototype (scratch, not in the repo): build each meeting edge's wedge on the
+original shape, cut their union (a *mitred* corner: valid and BOP-clean), cut a
+sphere of radius ~1.5 r round the vertex, and fill the spherical hole with
+`Part.BRepOffsetAPI.MakeFilling`, each boundary edge G1-constrained (`add(edge,
+face, 1, True)`) to the face it borders. Then sew or fuse back.
+
+| | volume (box 10, r 2, three edges) | G0 / G1 error | BOP check |
+|---|---|---|---|
+| OCCT fillet (sphere corner) | 975.587 | - | clean |
+| mitre only | 976.085 | - | clean |
+| patch, constant r | 975.775 | 5e-6 / 8e-4 | **InvalidCurveOnSurface** |
+| patch, three laws | 978.026 | 3e-6 / 5e-4 | **InvalidCurveOnSurface** |
+| patch, G2 | 965.134 | 1e-6 / 7e-2 | **GeomAbs_C0** |
+
+`setResolParam(3, 30, 3)` and `setConstrParam(1e-5, ...)` cut the errors by
+10x. Neither sewing the patch in, fusing a "lens" (hole face + patch), nor
+`fixTolerance` clears the BOP error, and `fixTolerance` (any type) makes the
+shell "Unorientable". Validation rejects all of these, correctly. Next to try:
+build the patch's edges from the neighbours' own curves (so the patch, not the
+neighbour, carries the deviation), or a Coons patch via `GeomFillSurface`.
+
 ## Next
 
-B2, remaining: corner patches where blended edges meet (`Surface::Filling` /
-`BRepOffsetAPI.MakeFilling` with G1 to the neighbours), curved edges and faces,
-and face-to-face blends.
+B2, remaining: corner patches (above), curved edges and faces (the profile
+assumes flat faces), and face-to-face blends. B3 stays unstarted: the corpus
+shows the radius law and G2 gaps served by surface-built blends where they are
+in scope, so no native binding is needed yet.
