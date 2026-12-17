@@ -260,36 +260,53 @@ Convex or concave: **not** by probing along the bisector, which is material
 behind and air in front for both. Step out of one face and back past the
 other: air for convex, material for concave.
 
-Scope: straight edges between two planar faces, edges that do not meet each
-other. Out of scope is quiet for ordinary fillets and loud for laws ("needs ...
+Scope: straight edges between two planar faces; where they meet, a corner
+patch (below) if every edge there is blended at one constant size. Out of scope is quiet for ordinary fillets and loud for laws ("needs ...
 (edge 1 is not straight)"). Corpus: 4 beyond-stock cases built, 2 refused with
 that reason (a law on a circle, laws meeting at a corner), stock scored n/a.
 
 AdvancedBlend has `Laws` (a "t:r, t:r" string per edge) and `Section`; the
 panel has a Law column and a Cross-section choice. Probed in the GUI.
 
-## Corner patches: tried, not shipped (2026-12-16)
+## Corner patches (2026-12-17; first tried 2026-12-16)
 
-Prototype (scratch, not in the repo): build each meeting edge's wedge on the
-original shape, cut their union (a *mitred* corner: valid and BOP-clean), cut a
-sphere of radius ~1.5 r round the vertex, and fill the spherical hole with
-`Part.BRepOffsetAPI.MakeFilling`, each boundary edge G1-constrained (`add(edge,
-face, 1, True)`) to the face it borders. Then sew or fuse back.
+Shipped in `corner.py` for corners where every edge is blended, straight,
+between flat faces, all convex or all concave, and **the same constant size**
+(circular or G2). Each wedge stops short of the corner (`surface.wedge(...,
+span)`) where the blends' strips cross on each face, so the blends' end arcs
+meet end to end. `MakeFilling` covers the hole, G1 to each **wedge's** blend
+face (`setResolParam(3, 30, 3)`, `setConstrParam(1e-6, 1e-6, 0.001, 0.01)`;
+G2 needs the tight ones). Then the base's cap faces and corner squares are
+dropped, the patches sewn in, and each patch edge's tolerance set to 1.5x its
+gap (3D curve against its curve on each face, what BOP's
+InvalidCurveOnSurface measures), capped at `MAX_TOLERANCE` = 1e-3 mm; a larger
+gap refuses the corner. Validation's BOP check has the last word.
 
-| | volume (box 10, r 2, three edges) | G0 / G1 error | BOP check |
-|---|---|---|---|
-| OCCT fillet (sphere corner) | 975.587 | - | clean |
-| mitre only | 976.085 | - | clean |
-| patch, constant r | 975.775 | 5e-6 / 8e-4 | **InvalidCurveOnSurface** |
-| patch, three laws | 978.026 | 3e-6 / 5e-4 | **InvalidCurveOnSurface** |
-| patch, G2 | 965.134 | 1e-6 / 7e-2 | **GeomAbs_C0** |
+| (26.3) | volume | OCCT | worst patch tolerance | BOP |
+|---|---|---|---|---|
+| box corner, r 2 | 975.549 | 975.587 | 3e-4 | clean |
+| box, all 12 edges, r 2 | 907.400 | 907.705 | 3.5e-4 | clean |
+| box, all 12 edges, G2 r 2 (`g2-box-all-edges`) | - | n/a | 1e-3 | clean |
 
-`setResolParam(3, 30, 3)` and `setConstrParam(1e-5, ...)` cut the errors by
-10x. Neither sewing the patch in, fusing a "lens" (hole face + patch), nor
-`fixTolerance` clears the BOP error, and `fixTolerance` (any type) makes the
-shell "Unorientable". Validation rejects all of these, correctly. Next to try:
-build the patch's edges from the neighbours' own curves (so the patch, not the
-neighbour, carries the deviation), or a Coons patch via `GeomFillSurface`.
+Patch tangent to its blends to 0.002 degrees. A 12-edge box takes ~2.5 s, a
+third of it validation's BOP check.
+
+Measured and left out:
+
+- **Different sizes at a corner** (1, 2, 3): one stopping point per blend
+  cannot meet both its faces' crossings, so the hole has straight pieces on
+  the faces too. A patch with those pieces (G1 to the planes) builds, but
+  strays 1-3e-3 mm. Stopping the blends further back (1.3-2x) makes every
+  case worse, even the even one. Refused up front ("differ in size"); OCCT
+  builds constant unequal corners itself.
+- **Radius laws into a corner**: `MakeFilling` against a lofted law blend is
+  an **access violation** on every case tried. Refused up front, so it is
+  never called. (Using the cut result's face instead of the wedge's as the
+  support is one too, even at constant radius.)
+- The 2026-12-16 attempt cut a sphere round the vertex: the hole's edges are
+  then intersection curves, and BOP rejects them (InvalidCurveOnSurface)
+  whatever tolerance sewing gives them. Bounded by the blends' own end
+  curves, the gap is small enough to cover.
 
 ## Bridges (2026-12-16/17; plan in workspaces/freecad-blend-BRIDGE-PLAN.md)
 

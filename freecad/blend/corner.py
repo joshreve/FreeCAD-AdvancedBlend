@@ -1,0 +1,378 @@
+"""Corner patches: where surface-built blends meet at a vertex.
+
+Each blend stops short of the corner, at a cross-section, so the hole left at
+the corner is bounded by exact curves: the blends' end arcs (or G2 curves).
+The setback is where the blends' strips on each face cross, so the arcs meet
+end to end and the hole is an N-sided curved polygon. ``MakeFilling`` covers it
+with a patch tangent (G1) to every blend it borders.
+
+What did not work, and why this does (measured, 26.3): a patch filling a hole
+cut by a sphere round the vertex has intersection curves for its boundary,
+which the patch only approximates, and BOP rejects the shared edges
+(InvalidCurveOnSurface) at any tolerance that sewing gives them. Bounded by
+the blends' own end curves, and with the wedges' blend faces as supports, the
+patch strays about 2e-4 at most on a 2 mm corner: its edges get a tolerance
+that covers that gap as BOP measures it, never above :data:`MAX_TOLERANCE`.
+
+Scope: every edge at the vertex blended, straight, between flat faces, all
+convex or all concave, and the same constant size there (circular or G2).
+Not yet, measured: different sizes (the end curves do not meet; a patch
+across the gap strays 1-3e-3 mm, past the cap, and stopping the blends
+further back makes it worse), and radius laws (``MakeFilling`` against a
+lofted law blend is an access violation, every case tried). Anything outside
+scope is not applicable, and the solver moves on.
+"""
+import math
+
+from freecad.blend import geometry
+
+#: The largest tolerance a patch's edges may be given to cover its gap to the
+#: blends around it, in mm. A patch that needs more is refused.
+MAX_TOLERANCE = 1e-3
+
+#: Fixed-point passes for the setbacks (the end radius may depend on where
+#: the blend stops, and that on the end radius; constant blends settle in two).
+PASSES = 6
+
+
+class NotPatchable(Exception):
+    """This corner is outside what corner patches handle."""
+
+
+class Corner:
+    """A vertex where blended edges meet: ``members`` are ``(spec_index, end)``
+    pairs, ``end`` 0 for the edge's first vertex and 1 for its last."""
+
+    def __init__(self, vertex, members, convex, faces=()):
+        self.vertex = vertex
+        self.members = members
+        self.convex = convex
+        self.faces = list(faces)  # the flat faces meeting there
+        self.setbacks = {}  # (spec_index, end) -> distance from the vertex
+
+
+def plan(shape, specs, profile):
+    """The corners to patch, with their setbacks; raises :class:`NotPatchable`.
+
+    ``profile`` is the surface builder's cross-section, used to measure how
+    wide each blend's strip is on each face.
+    """
+    import Part
+
+    from freecad.blend import surface
+
+    corners = []
+    seen = []
+    for _i, spec in enumerate(specs):
+        for _end, vertex in ((0, spec[0].Vertexes[0]), (1, spec[0].Vertexes[-1])):
+            if any(vertex.isSame(v) for v in seen):
+                continue
+            meeting = [(j, _end_at(other[0], vertex)) for j, other in enumerate(specs)
+                       if _end_at(other[0], vertex) is not None]
+            if len(meeting) < 2:
+                continue
+            seen.append(vertex)
+            at_vertex = shape.ancestorsOfType(vertex, Part.Edge)
+            unblended = [e for e in at_vertex
+                         if not any(e.isSame(specs[j][0]) for j, _ in meeting)]
+            if unblended:
+                raise NotPatchable("a blended edge meets an unblended one at a corner")
+            if len(meeting) < 3:
+                raise NotPatchable("only two edges meet at the corner")
+            faces = shape.ancestorsOfType(vertex, Part.Face)
+            if any(f.Surface.TypeId != "Part::GeomPlane" for f in faces):
+                raise NotPatchable("a face at the corner is not flat")
+            kinds = set()
+            for j, _ in meeting:
+                edge = specs[j][0]
+                middle = (edge.Vertexes[0].Point + edge.Vertexes[-1].Point) * 0.5
+                normals = [surface._normal(f, middle)
+                           for f in geometry.adjacent_faces(shape, edge)]
+                kinds.add(surface._is_convex(shape, middle, normals))
+            if len(kinds) != 1:
+                raise NotPatchable("convex and concave edges meet at the corner")
+            for j, _ in meeting:
+                if not _constant(specs[j]):
+                    # MakeFilling against a lofted law blend is an access
+                    # violation (26.3, every case tried): never ask it.
+                    raise NotPatchable("a radius law runs into the corner")
+            corner = Corner(vertex.Point, meeting, kinds.pop(), faces)
+            _setbacks(shape, specs, corner, faces, profile)
+            _check_even(shape, specs, corner, profile)
+            corners.append(corner)
+    _check_lengths(specs, corners)
+    return corners
+
+
+def _constant(spec):
+    from freecad.blend import surface
+
+    law = surface._law(spec)
+    return all(abs(r - law.points[0][1]) < 1e-12 for _, r in law.points)
+
+
+def _check_even(shape, specs, corner, profile):
+    """The blends must end where their strips cross on every face, so their
+    end curves meet end to end. Blends of different sizes cannot: each stops
+    at one distance but would need two, and the patch across the gap, along
+    a line on the face, strays 1-3e-3 mm (measured), past the tolerance cap."""
+    for face in corner.faces:
+        pair = [m for m in corner.members
+                if any(e.isSame(specs[m[0]][0]) for e in face.Edges)]
+        widths = [_width(shape, specs[i], end,
+                         _t(specs[i][0], end, corner.setbacks[(i, end)]), face, profile)
+                  for (i, end) in pair]
+        stops = [corner.setbacks[m] for m in pair]
+        if abs(widths[0] - widths[1]) > 1e-9 or abs(stops[0] - stops[1]) > 1e-9:
+            raise NotPatchable("the blends meeting at the corner differ in size")
+
+
+def _end_at(edge, vertex):
+    if edge.Vertexes[0].isSame(vertex):
+        return 0
+    if edge.Vertexes[-1].isSame(vertex):
+        return 1
+    return None
+
+
+def _direction(edge, end):
+    """Unit vector along ``edge``, away from its ``end`` vertex."""
+    a, b = edge.Vertexes[0].Point, edge.Vertexes[-1].Point
+    d = (b - a) if end == 0 else (a - b)
+    d.normalize()
+    return d
+
+
+def _t(edge, end, setback):
+    return setback / edge.Length if end == 0 else 1.0 - setback / edge.Length
+
+
+def _width(shape, spec, end, t, face, profile):
+    """How far from the edge this blend's strip reaches on ``face`` at ``t``."""
+    from freecad.blend import surface
+
+    edge = spec[0]
+    faces = geometry.adjacent_faces(shape, edge)
+    a, b = edge.Vertexes[0].Point, edge.Vertexes[-1].Point
+    middle = (a + b) * 0.5
+    normals = [surface._normal(f, middle) for f in faces]
+    convex = surface._is_convex(shape, middle, normals)
+    law = surface._law(spec)
+    point = a + (b - a) * t
+    wire = profile(point, normals, law.at(t), convex, law.section)
+    plane = face.Surface
+    for v in wire.Vertexes:
+        if v.Point.distanceToPoint(point) > 1e-9 and \
+                plane.projectPoint(v.Point, "LowerDistance") < 1e-7:
+            return v.Point.distanceToPoint(point)
+    raise NotPatchable("could not find a blend's strip on its face")
+
+
+def _setbacks(shape, specs, corner, faces, profile):
+    """Stop each blend where the next one's strip crosses it, on each face.
+
+    On a face between edges i and j at angle theta, with strip widths w_i and
+    w_j, the strips' inner borders cross at s_i = (w_j + w_i cos theta) /
+    sin theta along edge i. Both blends ending there, their end curves share
+    that point. Under a law the widths depend on where the blends stop, so
+    this is repeated until it settles.
+    """
+    members = corner.members
+    setbacks = dict.fromkeys(members, 0.0)
+    for _ in range(PASSES):
+        widths = {}
+        for (j, end) in members:
+            t = _t(specs[j][0], end, setbacks[(j, end)])
+            for face in faces:
+                if any(e.isSame(specs[j][0]) for e in face.Edges):
+                    widths[(j, end, _key(face))] = _width(
+                        shape, specs[j], end, t, face, profile)
+        new = {}
+        for (i, end) in members:
+            edge = specs[i][0]
+            d_i = _direction(edge, end)
+            best = 0.0
+            for face in faces:
+                if not any(e.isSame(edge) for e in face.Edges):
+                    continue
+                other = [(j, e2) for (j, e2) in members if j != i
+                         and any(e.isSame(specs[j][0]) for e in face.Edges)]
+                if len(other) != 1:
+                    raise NotPatchable("a face at the corner does not join two blends")
+                j, e2 = other[0]
+                theta = d_i.getAngle(_direction(specs[j][0], e2))
+                if not 1e-3 < theta < math.pi - 1e-3:
+                    raise NotPatchable("two blended edges meet nearly in line")
+                w_i = widths[(i, end, _key(face))]
+                w_j = widths[(j, e2, _key(face))]
+                best = max(best, (w_j + w_i * math.cos(theta)) / math.sin(theta))
+            new[(i, end)] = best
+        if all(abs(new[m] - setbacks[m]) < 1e-9 for m in members):
+            setbacks = new
+            break
+        setbacks = new
+    corner.setbacks = setbacks
+
+
+def _key(face):
+    c = face.CenterOfMass
+    return (round(c.x, 6), round(c.y, 6), round(c.z, 6))
+
+
+def _check_lengths(specs, corners):
+    for i, spec in enumerate(specs):
+        total = sum(c.setbacks.get((i, end), 0.0) for c in corners for end in (0, 1))
+        if total >= spec[0].Length - 1e-6:
+            raise NotPatchable("an edge is too short for the corners at its ends")
+
+
+def span(specs, corners, index):
+    """The fractions of edge ``index`` its wedge covers, corners left out."""
+    edge = specs[index][0]
+    first, last = 0.0, 1.0
+    for corner in corners:
+        if (index, 0) in corner.setbacks:
+            first = _t(edge, 0, corner.setbacks[(index, 0)])
+        if (index, 1) in corner.setbacks:
+            last = _t(edge, 1, corner.setbacks[(index, 1)])
+    return first, last
+
+
+def build(shape, specs, wedges, corners):
+    """Apply the wedges, then patch each corner. Returns the solid.
+
+    ``wedges`` are ``surface.Wedge`` objects, one per spec, already truncated
+    by :func:`span`.
+    """
+    import Part
+
+    convex = [w.solid for w in wedges if w.convex]
+    concave = [w.solid for w in wedges if not w.convex]
+    base = shape
+    if convex:
+        base = base.cut(convex)
+    if concave:
+        base = base.fuse(concave)
+    caps = []
+    patches = []
+    for corner in corners:
+        boundary = []
+        for (i, end) in corner.members:
+            w = wedges[i]
+            profile = w.ends[0] if end == 0 else w.ends[-1]
+            caps.append(Part.Face(profile))
+            boundary.append((_bend(profile, specs[i][0]), _blend_face(w.solid, specs[i][0])))
+        patches.append(_patch(boundary))
+
+    kept = [f for f in base.Faces if not _covered(f, caps, corners)]
+    shell = Part.Shell(kept + patches)
+    shell.sewShape()
+    solid = Part.Solid(shell)
+    if solid.Volume < 0:
+        solid.reverse()
+    return _settle(solid, patches)
+
+
+def _bend(profile, edge):
+    """The profile's curved edge: the one not touching the blended edge."""
+    for e in profile.Edges:
+        if e.distToShape(edge)[0] > 1e-9:
+            return e
+    raise RuntimeError("a blend's end has no curve")
+
+
+def _blend_face(solid, edge):
+    faces = [f for f in solid.Faces if f.distToShape(edge)[0] > 1e-6]
+    if len(faces) != 1:
+        raise RuntimeError("could not find a wedge's blend face")
+    return faces[0]
+
+
+def _patch(boundary):
+    import Part
+
+    fill = Part.BRepOffsetAPI.MakeFilling()
+    fill.setResolParam(3, 30, 3, False)
+    fill.setConstrParam(1e-6, 1e-6, 0.001, 0.01)  # G2 needs these to fit
+    for curve, support in boundary:
+        fill.add(curve, support, 1, True)
+    fill.build()
+    return fill.shape().Faces[0]
+
+
+def _covered(face, caps, corners):
+    """True for a face the patches replace: a wedge's end showing, or the bit
+    of a face between two blends' strips at a corner."""
+    if face.Surface.TypeId != "Part::GeomPlane":
+        return False
+    centre = face.CenterOfMass
+    for cap in caps:
+        if cap.isInside(centre, 1e-7, True) and face.common(cap).Area > 0.99 * face.Area:
+            return True
+    for corner in corners:
+        others = [v for v in face.Vertexes if v.Point.distanceToPoint(corner.vertex) > 1e-7]
+        if len(others) < len(face.Vertexes) and \
+                all(any(cap.distToShape(v)[0] < 1e-7 for cap in caps) for v in others):
+            return True
+    return False
+
+
+def _settle(solid, patches):
+    """Give the patches' edges the tolerance that covers their gaps.
+
+    The gap is what BOP's InvalidCurveOnSurface check measures: how far each
+    edge's 3D curve runs from its curve on each face it bounds. Validation's
+    BOP check then confirms it.
+    """
+    import Part
+    from Part import ShapeFix
+
+    keys = {_surface_key(p) for p in patches}
+    fixer = ShapeFix.ShapeTolerance()
+    for face in solid.Faces:
+        if _surface_key(face) not in keys:
+            continue
+        for edge in face.Edges:
+            gap = max(_gap(edge, f) for f in solid.ancestorsOfType(edge, Part.Face))
+            if gap > MAX_TOLERANCE:
+                raise RuntimeError(
+                    "a corner patch strays %.1g mm from the blends around it (at most "
+                    "%g allowed)" % (gap, MAX_TOLERANCE))
+            need = min(max(gap * MARGIN, 1e-7), MAX_TOLERANCE)
+            if need > edge.Tolerance:
+                fixer.setTolerance(edge, need)
+    return solid
+
+
+#: How much more than its measured gap an edge's tolerance is made (up to
+#: the cap: the validator's BOP check has the last word).
+MARGIN = 1.5
+
+#: Points along an edge at which its gap is measured.
+SAMPLES = 41
+
+
+def _surface_key(face):
+    """Sewing copies faces; a patch's surface (its poles) stays as it was."""
+    surface = face.Surface
+    if surface.TypeId != "Part::GeomBSplineSurface":
+        return None
+    first = surface.getPole(1, 1)
+    last = surface.getPole(surface.NbUPoles, surface.NbVPoles)
+    return (surface.NbUPoles, surface.NbVPoles,
+            tuple(round(c, 9) for c in first), tuple(round(c, 9) for c in last))
+
+
+def _gap(edge, face):
+    found = face.curveOnSurface(edge)
+    if found is None:
+        return 0.0
+    curve, first, last = found
+    surface = face.Surface
+    worst = 0.0
+    for k in range(SAMPLES):
+        t = first + (last - first) * k / (SAMPLES - 1)
+        uv = curve.value(t)
+        u, v = uv.x, uv.y
+        worst = max(worst, surface.value(u, v).distanceToPoint(edge.valueAt(t)))
+    return worst

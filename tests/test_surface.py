@@ -106,14 +106,15 @@ def test_a_law_out_of_scope_says_why():
     assert "not straight" in strategies.explain(attempts)
 
 
-def test_meeting_edges_are_left_to_occt():
+def test_meeting_edges_of_different_sizes_are_left_to_occt():
     import Part
 
     from freecad.blend import surface
 
     box = Part.makeBox(10, 10, 10)
-    assert "corner patch" in surface.applicable(box, [(e, 1.0) for e in box.Edges])
-    assert surface.surface_built(box, [(e, 1.0) for e in box.Edges]) is None
+    specs = [(e, 1.0 + (i % 2)) for i, e in enumerate(box.Edges)]
+    assert "corner patch" in surface.applicable(box, specs)
+    assert surface.surface_built(box, specs) is None
 
 
 def test_law_volume_lies_between_its_extremes_on_a_concave_edge():

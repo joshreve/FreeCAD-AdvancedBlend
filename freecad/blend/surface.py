@@ -20,8 +20,9 @@ That opens two things OCCT's fillet cannot do:
 With a circular section and a constant radius this reproduces OCCT's fillet to
 the fourth decimal of volume on the cases measured, convex and concave.
 
-Scope, for now: straight edges between two planar faces, and edges that touch
-no other edge being blended (meeting edges need corner patches). Anything else
+Scope, for now: straight edges between two planar faces. Where blended edges
+meet, every edge at that corner must be blended, all convex or all concave:
+``corner`` patches it. Anything else
 is "not applicable", and the solver moves on. The result goes through the same
 validator as every other strategy.
 """
@@ -54,9 +55,14 @@ def applicable(shape, specs):
         faces = geometry.adjacent_faces(shape, edge)
         if len(faces) != 2 or any(f.Surface.TypeId != "Part::GeomPlane" for f in faces):
             return "edge %d is not between two flat faces" % (i + 1)
-        for j in range(i + 1, len(specs)):
-            if geometry.shares_vertex(edge, specs[j][0]):
-                return "edges %d and %d meet, which needs a corner patch" % (i + 1, j + 1)
+    if any(geometry.shares_vertex(a[0], b[0])
+           for i, a in enumerate(specs) for b in specs[i + 1:]):
+        from freecad.blend import corner
+
+        try:
+            corner.plan(shape, specs, _profile)
+        except corner.NotPatchable as exc:
+            return "blended edges meet where a corner patch cannot go: %s" % exc
     return None
 
 
@@ -72,6 +78,13 @@ def surface_built(shape, specs):
         if any(geometry.is_law(spec) for spec in specs):
             raise NotApplicable("surface-built blends need " + _scope(reason))
         return None
+    from freecad.blend import corner
+
+    corners = corner.plan(shape, specs, _profile)
+    if corners:
+        wedges = [wedge(shape, spec[0], _law(spec), span=corner.span(specs, corners, i))
+                  for i, spec in enumerate(specs)]
+        return corner.build(shape, specs, wedges, corners).removeSplitter()
     result = shape
     for spec in specs:
         edges = geometry.locate(result, spec[0]) if result is not shape else [spec[0]]
@@ -86,8 +99,8 @@ surface_built.builds_laws = True
 
 
 def _scope(reason):
-    return ("straight edges between flat faces that do not meet each other (%s)"
-            % reason)
+    return ("straight edges between flat faces, meeting only at corners where "
+            "every edge is blended (%s)" % reason)
 
 
 def _law(spec):
@@ -104,6 +117,29 @@ def blend_edge(shape, edge, law, profile=None):
     cross-section; the default is the rolling ball's (or G2) profile. The
     bridges pass their own: a cliff profile, ending on a face's far edge.
     """
+    built = wedge(shape, edge, law, profile)
+    name_from_edge(built.solid, shape, edge)
+    result = shape.cut(built.solid) if built.convex else shape.fuse(built.solid)
+    return result.removeSplitter()
+
+
+class Wedge:
+    """The material a blend removes (convex) or adds (concave) along one edge.
+
+    ``ends`` are its first and last cross-sections (closed wires), at
+    ``span``'s two fractions of the edge from its first vertex.
+    """
+
+    def __init__(self, solid, convex, ends, span):
+        self.solid = solid
+        self.convex = convex
+        self.ends = ends
+        self.span = span
+
+
+def wedge(shape, edge, law, profile=None, span=(0.0, 1.0)):
+    """The corner wedge over ``span`` of ``edge`` (fractions from its first
+    vertex): the whole edge, or less of it where a corner patch takes over."""
     profile = profile or _profile
     faces = geometry.adjacent_faces(shape, edge)
     start, end = edge.Vertexes[0].Point, edge.Vertexes[-1].Point
@@ -115,20 +151,19 @@ def blend_edge(shape, edge, law, profile=None):
     # Constant: two profiles make the exact, ruled wedge. Varying: enough
     # stations for the loft to follow the law.
     count = 2 if constant else 2 * STATIONS + 1
+    first, last = span
     profiles = []
     for i in range(count):
-        t = i / (count - 1)
+        t = first + (last - first) * i / (count - 1)
         point = start + (end - start) * t
         profiles.append(profile(point, normals, law.at(t), convex, law.section))
 
     import Part
 
-    wedge = Part.makeLoft(profiles, True, count == 2)
-    if not wedge.isValid() or wedge.Volume <= 0:
+    solid = Part.makeLoft(profiles, True, count == 2)
+    if not solid.isValid() or solid.Volume <= 0:
         raise RuntimeError("the blend's wedge did not form a solid")
-    name_from_edge(wedge, shape, edge)
-    result = shape.cut(wedge) if convex else shape.fuse(wedge)
-    return result.removeSplitter()
+    return Wedge(solid, convex, (profiles[0], profiles[-1]), span)
 
 
 #: Op code in the element names of surface-built blend faces, as FLT is for

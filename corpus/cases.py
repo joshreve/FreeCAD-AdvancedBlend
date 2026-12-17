@@ -572,6 +572,8 @@ CASES = [
          "A rising law on one concave pocket-floor edge."),
     Case("g2-constant", _box(20, 10, 10), FRONT_LEFT_UPRIGHT, _law([(0, 2)], "g2"),
          "A curvature-continuous section at a constant size."),
+    Case("g2-box-all-edges", _box(), ALL_EDGES, _law([(0, 2)], "g2"),
+         "A curvature-continuous section on every edge: eight corner patches."),
     Case("g2-law-l-bracket", _l_bracket(), L_INSIDE_UPRIGHT,
          _law([(0, 2), (0.5, 4), (1, 2)], "g2"),
          "G2 with a law in the crook of an L."),

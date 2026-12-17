@@ -1,19 +1,19 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 56 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 55 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
 | | |
 |---|---|
-| cases | 75 |
+| cases | 76 |
 | stock silently invalid | 11 |
 | stock crashed | 1 |
 | stock failed loudly | 16 |
 | bad stock results caught | 10 |
 | bad stock results rescued | 2 |
 | stock failures rescued | 4 |
-| beyond stock, built | 4 |
+| beyond stock, built | 5 |
 | beyond stock, refused | 2 |
 | false refusals | 0 |
 | overflow cases | 26 |
@@ -83,6 +83,7 @@ rounded-slab-top-growing           valid               valid (all_at_once)
 law-bulge                          n/a                 valid (surface_built)
 law-ramp-concave                   n/a                 valid (surface_built)
 g2-constant                        n/a                 valid (surface_built)
+g2-box-all-edges                   n/a                 valid (surface_built)
 g2-law-l-bracket                   n/a                 valid (surface_built)
 law-on-a-circle                    n/a                 refused after 1 try
 law-at-a-corner                    n/a                 refused after 1 try
