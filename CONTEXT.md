@@ -45,6 +45,10 @@ freecad/blend/
   strategies.py   The solver. Plain functions (shape, specs) -> Shape | None,
                   tried in order; first that VALIDATES wins.
   feature.py      Writes results back. Prefers native Part::Fillet.
+  geometry.py     Shared helpers: spec radii, tangency, locating edges after a
+                  pass, wedge angle and area.
+  isolation.py    Crash isolation: solve in a worker process (_worker.py) over
+                  BREP; a crash fails one strategy and a fresh worker goes on.
 corpus/           B0 benchmark. Built BEFORE the tool, on purpose.
   cases.py        The cases: builder, edge selector, radius (or per-edge function).
   oracle.py       Independent judge of a result. Not validate.py.
@@ -160,12 +164,29 @@ surface-built path cannot serve the case acceptably.
 ## Tests
 
 `.venv-263/Scripts/python -m pytest tests -q` (26.3, primary) and
-`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **28 passing on both.**
+`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **35 passing on both.**
 `test_strategies.py::test_solver_never_returns_an_invalid_shape` sweeps the whole
 corpus and is the invariant that matters most.
 
+## Crash isolation
+
+`isolation.solve` runs the strategies in `_worker.py`, a headless interpreter fed
+a BREP file and edge indices. The worker prints `START <strategy>` before each
+attempt, so when it dies the parent knows which strategy did it, records
+"crashed the geometry kernel", and starts a fresh worker on the rest. The
+parent validates whatever comes back. `choose(..., mode)` follows the `Isolate`
+preference (0 auto, 1 always, 2 never); auto isolates only requests above 80% of
+pre-flight's limit, since a worker costs a second or two to start.
+
+- In the GUI `sys.executable` is `FreeCAD.exe`; `python_executable()` finds the
+  `python.exe` beside it (checked from `FreeCADCmd.exe`).
+- `-I` drops the script's folder from `sys.path`, so the worker is given its
+  paths as arguments, and imports only `sys`/`os` before FreeCAD.
+- Test crashes use `faulthandler._sigsegv()`. On Windows `ctypes.string_at(0)`
+  is caught as an `OSError` and the process lives.
+
 ## Next
 
-B1, remaining: subprocess crash isolation for the solver, the `AdvancedBlend`
+B1, remaining: the `AdvancedBlend`
 feature with toponaming-backed edge references, tangency-chain selection, linear
 variable radius in the UI, and the diagnostics panel.

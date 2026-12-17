@@ -1,0 +1,24 @@
+"""Strategies that misbehave on purpose, for the isolation tests.
+
+Imported only inside a worker process, by name.
+"""
+
+
+def segfault(shape, specs):
+    """A real segmentation fault, like OCCT's in #1808 and #1822.
+
+    Not ctypes.string_at(0): on Windows ctypes turns that into an OSError.
+    """
+    import faulthandler
+    faulthandler._sigsegv()
+
+
+def hang(shape, specs):
+    import time
+    time.sleep(3600)
+
+
+def lies(shape, specs):
+    """Hands back something the parent must not accept."""
+    import Part
+    return Part.makeBox(1, 1, 1)

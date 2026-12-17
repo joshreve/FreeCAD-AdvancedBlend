@@ -4,7 +4,7 @@ import os
 import FreeCADGui
 
 import FreeCAD
-from freecad.blend import feature, strategies
+from freecad.blend import feature, isolation, strategies
 
 ICONS = os.path.join(os.path.dirname(__file__), "resources", "icons")
 
@@ -39,14 +39,14 @@ class _Fillet:
         if not edges:
             return
 
-        radius = FreeCAD.ParamGet(
-            "User parameter:BaseApp/Preferences/Mod/Blend"
-        ).GetFloat("DefaultRadius", 1.0)
+        params = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/Blend")
+        radius = params.GetFloat("DefaultRadius", 1.0)
         specs = [(edge, radius) for edge in edges]
 
         doc = FreeCAD.ActiveDocument
         doc.openTransaction("Blend edges")
-        result, attempts = strategies.solve(base.Shape, specs)
+        result, attempts = isolation.choose(
+            base.Shape, specs, params.GetInt("Isolate", isolation.AUTO))
 
         if result is None:
             doc.abortTransaction()

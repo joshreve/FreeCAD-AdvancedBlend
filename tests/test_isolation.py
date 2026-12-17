@@ -1,0 +1,87 @@
+"""Crash isolation: a kernel crash costs a worker, never the session."""
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _box():
+    import Part
+    return Part.makeBox(10, 10, 10)
+
+
+def test_isolated_solve_matches_the_in_process_one():
+    from freecad.blend import isolation
+
+    box = _box()
+    specs = [(e, 1.0 + i % 3) for i, e in enumerate(box.Edges)]
+    result, attempts = isolation.solve(box, specs)
+
+    assert result is not None, attempts
+    assert result.isValid() and len(result.Solids) == 1
+    assert attempts[-1].name == "all_at_once" and attempts[-1].ok
+
+
+def test_a_crash_is_recorded_and_the_next_strategy_runs():
+    from freecad.blend import isolation
+
+    box = _box()
+    specs = [(e, 2.0) for e in box.Edges]
+    result, attempts = isolation.solve(
+        box, specs, strategies=["crashers:segfault", "all_at_once"], extra_paths=[HERE])
+
+    assert attempts[0].name == "segfault"
+    assert attempts[0].error == isolation.CRASHED
+    assert result is not None and attempts[-1].name == "all_at_once"
+
+
+def test_a_hang_is_killed():
+    from freecad.blend import isolation
+
+    box = _box()
+    result, attempts = isolation.solve(
+        box, [(box.Edges[0], 1.0)], strategies=["crashers:hang"],
+        timeout=10, extra_paths=[HERE])
+
+    assert result is None
+    assert "timed out" in attempts[-1].error
+
+
+def test_the_parent_validates_what_the_worker_sends_back():
+    """The worker's validator is the same code, but trust nothing that crosses."""
+    from freecad.blend import isolation
+
+    box = _box()
+    result, attempts = isolation.solve(
+        box, [(box.Edges[0], 1.0)], strategies=["crashers:lies"], extra_paths=[HERE])
+    assert result is None
+    assert attempts and not attempts[-1].ok
+
+
+def test_refusals_never_start_a_worker():
+    from freecad.blend import isolation
+
+    box = _box()
+    result, attempts = isolation.solve(box, [(e, 6.0) for e in box.Edges])
+    assert result is None and attempts[0].name == "preflight"
+
+
+def test_risk_follows_the_preflight_limit():
+    from freecad.blend import isolation
+
+    box = _box()
+    assert isolation.is_risky(box, [(e, 4.5) for e in box.Edges])
+    assert not isolation.is_risky(box, [(e, 1.0) for e in box.Edges])
+
+
+def test_auto_isolates_only_risky_requests(monkeypatch):
+    from freecad.blend import isolation, strategies
+
+    calls = []
+    monkeypatch.setattr(isolation, "solve", lambda *a, **k: calls.append("worker") or (None, []))
+    monkeypatch.setattr(strategies, "solve", lambda *a, **k: calls.append("here") or (None, []))
+    box = _box()
+    isolation.choose(box, [(e, 1.0) for e in box.Edges], isolation.AUTO)
+    isolation.choose(box, [(e, 4.5) for e in box.Edges], isolation.AUTO)
+    isolation.choose(box, [(e, 1.0) for e in box.Edges], isolation.ALWAYS)
+    isolation.choose(box, [(e, 4.5) for e in box.Edges], isolation.NEVER)
+    assert calls == ["here", "worker", "worker", "here"]
