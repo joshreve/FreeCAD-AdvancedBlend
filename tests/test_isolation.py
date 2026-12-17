@@ -133,3 +133,53 @@ def test_suggestions_cross_from_the_worker():
     for a, b in zip(here, there, strict=True):
         assert abs(a.shape.Volume - b.shape.Volume) < 1e-6
         assert [geometry.radii(x) for x in a.specs] == [geometry.radii(x) for x in b.specs]
+
+
+def test_a_caught_access_violation_kills_the_worker_and_the_next_one_goes_on():
+    from freecad.blend import isolation
+
+    box = _box()
+    result, attempts = isolation.solve(
+        box, [(box.Edges[0], 1.0)], strategies=["crashers:caught_fault", "all_at_once"],
+        extra_paths=[HERE])
+    assert attempts[0].name == "caught_fault" and attempts[0].error == isolation.CRASHED
+    assert result is not None and attempts[-1].name == "all_at_once"
+
+
+def test_in_process_a_fault_stops_the_search_and_auto_moves_it_to_a_worker(monkeypatch):
+    import sys
+
+    from freecad.blend import isolation, strategies
+
+    sys.path.insert(0, HERE)
+    import crashers
+
+    def fault(shape, specs):
+        return crashers.caught_fault(shape, specs)
+
+    box = _box()
+    specs = [(box.Edges[0], 1.0)]
+    result, attempts = strategies.solve(box, specs, strategies=[fault, strategies.all_at_once])
+    assert result is None and attempts[-1].error == strategies.FAULTED
+
+    sent = []
+    monkeypatch.setattr(strategies, "ORDER", (fault, strategies.all_at_once))
+    monkeypatch.setattr(isolation, "solve",
+                        lambda s, sp, strategies, preflight: sent.append(strategies) or (s, []))
+    isolation.choose(box, specs, isolation.AUTO)
+    assert sent == [[strategies.all_at_once]]
+
+
+def test_suggestions_do_not_swallow_a_fault(monkeypatch):
+    import pytest
+
+    from corpus import cases
+    from freecad.blend import bridge, geometry
+
+    def fault(*args):
+        raise RuntimeError("Access violation")
+
+    monkeypatch.setattr(bridge, "suggest_partial", fault)
+    shape, specs = cases.build("rib-top")[:2]
+    with pytest.raises(geometry.KernelFault):
+        bridge.suggest(shape, specs)

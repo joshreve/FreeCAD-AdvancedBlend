@@ -77,6 +77,15 @@ def encode_specs(shape, specs):
     return edges, radii, laws
 
 
+def _fault(exc):
+    """OCCT faulted and FreeCAD caught it: die, as if it had not, so the parent
+    records a crash on the running strategy and a fresh worker takes over."""
+    from freecad.blend import geometry
+
+    if isinstance(exc, geometry.KernelFault) or geometry.FAULT in str(exc):
+        os._exit(3)
+
+
 def solve(job):
     from freecad.blend import strategies, validate
 
@@ -90,13 +99,14 @@ def solve(job):
             continue
         try:
             candidate = strategy(shape, specs)
+            if candidate is None:
+                _say("FAIL %s not applicable" % name)
+                continue
+            verdict = validate.validate(candidate, source=shape, specs=specs)
         except Exception as exc:
+            _fault(exc)
             _say("FAIL %s %s" % (name, str(exc).replace("\n", " ")))
             continue
-        if candidate is None:
-            _say("FAIL %s not applicable" % name)
-            continue
-        verdict = validate.validate(candidate, source=shape, specs=specs)
         if not verdict:
             _say("FAIL %s %s" % (name, "; ".join(verdict.reasons)))
             continue
@@ -138,6 +148,7 @@ def main():
         try:
             jobs[job.get("kind", "solve")](job)
         except Exception as exc:
+            _fault(exc)
             _say("ERROR " + str(exc).replace("\n", " "))
         _say("DONE")
 

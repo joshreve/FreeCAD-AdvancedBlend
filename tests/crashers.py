@@ -22,3 +22,9 @@ def lies(shape, specs):
     """Hands back something the parent must not accept."""
     import Part
     return Part.makeBox(1, 1, 1)
+
+
+def caught_fault(shape, specs):
+    """What FreeCAD on Windows makes of an OCCT access violation: an exception,
+    in a process that lives on (#1822 on 26.3)."""
+    raise RuntimeError("Access violation")

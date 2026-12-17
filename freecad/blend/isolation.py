@@ -63,7 +63,18 @@ def choose(shape, specs, mode=AUTO):
 
     if mode == ALWAYS or (mode == AUTO and is_risky(shape, specs)):
         return solve(shape, specs)
-    return strategies.solve(shape, specs)
+    result, attempts = strategies.solve(shape, specs, strategies=strategies.ORDER)
+    if mode == AUTO and strategies.faulted(attempts):
+        # OCCT faulted here and FreeCAD caught it: carry on where it cannot
+        # do harm, with the strategies not yet tried.
+        done = {a.name for a in attempts}
+        rest = [s for s in strategies.ORDER if s.__name__ not in done]
+        if attempts[0].name == "preflight":
+            rest = [s for s in rest if strategies.is_bridge(s)]
+        if rest:
+            result, more = solve(shape, specs, strategies=rest, preflight=False)
+            attempts += more
+    return result, attempts
 
 
 def python_executable():

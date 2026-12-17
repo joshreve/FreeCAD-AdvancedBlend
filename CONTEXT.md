@@ -133,8 +133,9 @@ in a hidden temp document (`newDocument(hidden=True, temp=True)`, ~3 ms).
 | `Part::Fillet` and `PartDesign::Fillet` on box r=6 | Both report **Up-to-date** with an invalid shape in the document |
 | 9 mm fillet through a 1 mm wall (`shell-outer-through-wall`) | `isValid()` **True**, 60% of the volume gone; only `check(True)` (BOP) reports `SelfIntersect` |
 | OCCT #1769 sewn half-cylinders, tilt -0.0002 | Reproduces in Python on both builds: invalid, volume ratio 0.62 |
-| OCCT #1808 / #1822 crashes | **Not reproduced** on either build from the issue descriptions; their exact inputs are in zip attachments. The crash column is ready for them |
-| OCCT #1701 (equal radius to an adjacent fillet) | Fixed upstream in PR #1753; the leaning-lip repro needs its gist BREP |
+| OCCT #1808 / #1822, the reporters' BREPs (`corpus/upstream/`) | #1822 (4 edges at 35) is an **access violation** on 26.3 and 1.1.1; #1808 (all edges at 1) is one on 1.1.1 and fails loudly on 26.3. Rebuilt from the issue text they only fail loudly |
+| Access violations on Windows | FreeCAD turns them into an exception (`"Access violation"`; `Part::Fillet` says "A fatal error occurred when making fillets") and the process lives on, untrustworthy. The corpus scores that as CRASH. `geometry.KernelFault`: never swallowed; in-process the solver stops (`strategies.FAULTED`) and `isolation.choose` sends the rest to a worker, which exits on one so a fresh worker goes on |
+| OCCT #1701 (equal radius to an adjacent fillet), gist BREP | At 1.3, stock is Up-to-date and `isValid()`, but BOP finds SelfIntersect: silently invalid on both builds (PR #1753 is not in them). `surface_built` builds it. 1.35 is fine |
 | Script gotcha | Import `json` *after* `FreeCAD`, which resets modules imported earlier |
 
 ## On C++ — read before proposing it

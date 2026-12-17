@@ -9,6 +9,7 @@ What stock does with each case is not written here. ``corpus/run.py`` measures
 it, every run, so the notes cannot go stale.
 """
 import math
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -30,6 +31,25 @@ class Case:
 
 
 # --- Shapes ------------------------------------------------------------------
+
+_UPSTREAM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "upstream")
+
+
+def _brep(name):
+    """An upstream report's own model, from ``corpus/upstream``."""
+    def build():
+        import Part
+        shape = Part.Shape()
+        shape.importBrep(os.path.join(_UPSTREAM, name + ".brep"))
+        return shape
+    return build
+
+
+def _edges(*numbers):
+    """Edges by number, as the report's Draw script explodes them (1-based)."""
+    def select(shape):
+        return [shape.Edges[n - 1] for n in numbers]
+    return select
 
 def _v(x, y, z):
     import FreeCAD
@@ -602,6 +622,20 @@ CASES = [
     Case("sewn-half-cylinders-tilted", _sewn_half_cylinders(-0.0002), SEWN_SEAM, 75.0,
          "A 0.0002 tilt: IsDone() true, the result invalid with a fillet face "
          "missing.", "OCCT #1769"),
+    Case("occt-1808-all-edges", _brep("occt-1808"), ALL_EDGES, 1.0,
+         "The reporter's model: every edge of an open-topped tray at 1. An "
+         "access violation on 1.1.1; fails loudly on 26.3. The wall is 1 mm, so "
+         "the rim's blends overlap past 0.5.", "OCCT #1808",
+         overflow="D3", accepts=("R4", "R5")),
+    Case("occt-1822-oversized", _brep("occt-1822"), _edges(4, 7, 21, 10), 35.0,
+         "The reporter's model: four edges at 35, past the 20 they can take. "
+         "An access violation on 26.3 and 1.1.1.", "OCCT #1822",
+         overflow="D3", accepts=("R4", "R5", "refuse")),
+    Case("occt-1701-equal-radius", _brep("occt-1701"), _edges(6), 1.3,
+         "The reporter's model: a concave edge ending on a 1.3 root fillet, "
+         "blended at 1.3.", "OCCT #1701"),
+    Case("occt-1701-near-radius", _brep("occt-1701"), _edges(6), 1.35,
+         "The same edge at 1.35, the reporter's control.", "OCCT #1701"),
 ]
 
 

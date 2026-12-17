@@ -61,6 +61,10 @@ def _outcome(mode, result):
     if "faults" not in result:  # nothing was produced
         if detail == "not expressible":
             return "n/a"
+        if detail == "fault":
+            # FreeCAD caught the kernel's access violation; elsewhere (Linux,
+            # or in a less lucky spot) it takes the process down.
+            return CRASH
         return "failed" if mode == "stock" else detail
     if result["faults"]:
         return "SILENTLY-INVALID" if mode == "stock" else "RETURNED-INVALID"

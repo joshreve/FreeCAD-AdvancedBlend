@@ -213,7 +213,8 @@ def _fits_without_features(shape, specs, found):
         return False
     try:
         suppressed, _added, _removed = _suppress(shape, [f for s in sets for f in s])
-    except Exception:
+    except Exception as exc:
+        geometry.reraise_fault(exc)
         return False
     moved, lost = _located(suppressed, specs, extended=False)
     if lost or not moved:
@@ -465,7 +466,8 @@ def suggest_full_round(shape, specs, found):
                   if any(f.isSame(g) for g in geometry.adjacent_faces(result, current[1][0]))]
         try:
             result = full_round(result, current, (0, 1))
-        except Exception:
+        except Exception as exc:
+            geometry.reraise_fault(exc)
             continue
         covered += list(pair)
         # The narrow face's other edges (a rib's ends) went with it: the
@@ -537,7 +539,8 @@ def suggest_without_sliver(shape, specs, found):
                     continue
                 try:
                     suppressed, _added, _removed = _suppress(shape, [sliver, other])
-                except Exception:
+                except Exception as exc:
+                    geometry.reraise_fault(exc)
                     continue
                 moved, lost = _located(suppressed, specs)
                 if not moved:
@@ -670,7 +673,8 @@ def suggest_partial(shape, specs, found):
     """R1 without the blends on the feature itself, when only those fail."""
     try:
         result, lost = suppressed_blend(shape, specs, found)
-    except Exception:
+    except Exception as exc:
+        geometry.reraise_fault(exc)
         return []
     if result is None or not lost:
         return []
@@ -736,6 +740,7 @@ def suggest(shape, specs, found=None, names=None):
                 out += maker(shape, specs, found, names)
             else:
                 out += maker(shape, specs, found)
-        except Exception:
+        except Exception as exc:
+            geometry.reraise_fault(exc)
             continue
     return out

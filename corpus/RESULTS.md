@@ -1,24 +1,24 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 45 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 56 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
 | | |
 |---|---|
-| cases | 71 |
-| stock silently invalid | 10 |
-| stock crashed | 0 |
-| stock failed loudly | 15 |
-| bad stock results caught | 9 |
-| bad stock results rescued | 1 |
+| cases | 75 |
+| stock silently invalid | 11 |
+| stock crashed | 1 |
+| stock failed loudly | 16 |
+| bad stock results caught | 10 |
+| bad stock results rescued | 2 |
 | stock failures rescued | 4 |
 | beyond stock, built | 4 |
 | beyond stock, refused | 2 |
 | false refusals | 0 |
-| overflow cases | 24 |
+| overflow cases | 26 |
 | overflow rescued | 5 |
-| overflow offered a suggestion | 17 |
+| overflow offered a suggestion | 19 |
 | wrong treatment | 0 |
 | returned invalid | 0 |
 | suggested invalid | 0 |
@@ -99,4 +99,8 @@ plate-front-overlap                failed              suggested (R4, R5)
 rounded-slab-top-oversized         valid               valid (all_at_once)
 sewn-half-cylinders                valid               valid (all_at_once)
 sewn-half-cylinders-tilted         SILENTLY-INVALID    refused after 1 try
+occt-1808-all-edges                failed              suggested (R5)
+occt-1822-oversized                CRASH               suggested (R4, R5)
+occt-1701-equal-radius             SILENTLY-INVALID    valid (surface_built)
+occt-1701-near-radius              valid               valid (all_at_once)
 ```

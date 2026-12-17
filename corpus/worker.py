@@ -18,6 +18,11 @@ for _folder in (os.environ.get("FREECAD_BIN"), "/usr/lib/freecad/lib",
         sys.path.append(_folder)
 
 
+#: ``Part::Fillet``'s message for an exception that is not OCCT's own, which on
+#: Windows is how an access violation in the kernel arrives (#1822).
+FAULTED = "A fatal error occurred when making fillets"
+
+
 def stock(shape, specs):
     """What a FreeCAD user gets: a Part::Fillet feature, one maker, per-edge radii.
 
@@ -39,6 +44,8 @@ def stock(shape, specs):
         doc.recompute()
         state = list(fillet.State)
         if "Invalid" in state or "Error" in state or fillet.Shape.isNull():
+            if fillet.getStatusString() == FAULTED:
+                return None, "fault"
             return None, "failed"
         return fillet.Shape.copy(), None
     finally:

@@ -202,6 +202,14 @@ PLAIN = (
 ORDER = PLAIN + bridge.EXACT
 
 
+#: The error of an attempt during which OCCT faulted (see ``geometry.FAULT``).
+FAULTED = "the geometry kernel faulted (an access violation); stopped trying in this process"
+
+
+def faulted(attempts):
+    return bool(attempts) and attempts[-1].error == FAULTED
+
+
 def is_bridge(strategy):
     return getattr(strategy, "bridge", False)
 
@@ -240,15 +248,19 @@ def solve(shape, specs, strategies=ORDER, preflight=True):
             continue
         try:
             candidate = strategy(shape, specs)
+            if candidate is None:
+                attempts.append(Attempt(strategy.__name__, error="not applicable"))
+                continue
+            verdict = validation.validate(candidate, source=shape, specs=specs)
         except Exception as exc:
+            if isinstance(exc, geometry.KernelFault) or geometry.FAULT in str(exc):
+                # Nothing more runs in this process: isolation.choose takes
+                # the rest to a worker.
+                attempts.append(Attempt(strategy.__name__, error=FAULTED))
+                return None, attempts
             attempts.append(Attempt(strategy.__name__, error=str(exc)))
             continue
 
-        if candidate is None:
-            attempts.append(Attempt(strategy.__name__, error="not applicable"))
-            continue
-
-        verdict = validation.validate(candidate, source=shape, specs=specs)
         if warnings:
             verdict.metrics["warnings"] = warnings
         attempts.append(Attempt(strategy.__name__, candidate, verdict))

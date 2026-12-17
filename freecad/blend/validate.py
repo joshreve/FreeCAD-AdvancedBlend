@@ -112,12 +112,14 @@ def validate(result, source=None, expect_solid=True, specs=None):
                     "the radius is almost certainly too large" % (volume / before)
                 )
     except Exception as exc:
+        geometry.reraise_fault(exc)
         reasons.append("volume could not be computed: %s" % exc)
 
     # 4. Deep check. Reports per-subshape faults that isValid() summarises away.
     try:
         result.check(True)
     except Exception as exc:
+        geometry.reraise_fault(exc)
         reasons.append("deep check failed: %s" % exc)
 
     # 5. Degenerate faces are a common signature of a blend that "worked".
@@ -131,7 +133,7 @@ def validate(result, source=None, expect_solid=True, specs=None):
         metrics["degenerate_faces"] = len(tiny)
         if tiny:
             reasons.append("%d degenerate faces in result" % len(tiny))
-    except Exception:
-        pass
+    except Exception as exc:
+        geometry.reraise_fault(exc)
 
     return Verdict(not reasons, reasons, metrics)

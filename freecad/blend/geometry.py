@@ -8,6 +8,23 @@ OCCT builds the first two; a Law is built from surfaces (``surface.py``).
 import math
 
 CIRCULAR = "circular"
+
+#: What FreeCAD says when OCCT dereferences a bad pointer. On Windows it turns
+#: the access violation into an exception and the process lives on (#1822 on
+#: 26.3, #1808 on 1.1), but OCCT's state can no longer be trusted.
+FAULT = "Access violation"
+
+
+class KernelFault(RuntimeError):
+    """OCCT faulted. Never swallowed: the solver stops in this process."""
+
+
+def reraise_fault(exc):
+    """Call from any ``except Exception`` around an OCCT build."""
+    if isinstance(exc, KernelFault):
+        raise exc
+    if FAULT in str(exc):
+        raise KernelFault(str(exc)) from exc
 G2 = "g2"
 
 
