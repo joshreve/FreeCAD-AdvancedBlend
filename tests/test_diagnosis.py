@@ -51,8 +51,26 @@ def test_a_fitting_request_is_not_flagged():
         assert all(d.fits_as_asked for d in diagnosis.diagnose(shape, specs)), name
 
 
-def test_curved_edges_are_not_measured():
-    found = _diagnose("cylinder-rim")
+def test_a_rim_on_a_disk_fits_up_to_the_disk_radius():
+    found = _diagnose("cylinder-rim")  # a 5 mm cylinder, both rims
+    rims = [d for d in found if d.edge.Curve.TypeId == "Part::GeomCircle"]
+    assert [round(d.fit, 6) for d in rims] == [5.0, 5.0]
+
+
+def test_a_boss_root_runs_off_the_plate():
+    found = _diagnose("boss-root-oversized")  # r 4 boss on a 20 mm plate, at 6
+    assert found[0].kind == "D2" and found[0].fit == pytest.approx(6.0)
+    assert not found[0].fits_as_asked  # touching the side is not room enough
+
+
+def test_a_hole_rim_near_the_edge_is_measured():
+    found = _diagnose("plate-hole-near-edge")
+    circle = next(d for d in found if d.edge.Curve.TypeId == "Part::GeomCircle")
+    assert circle.measured and not circle.fits_as_asked
+
+
+def test_other_curved_edges_are_not_measured():
+    found = _diagnose("cone-frustum")
     assert not any(d.measured for d in found)
 
 

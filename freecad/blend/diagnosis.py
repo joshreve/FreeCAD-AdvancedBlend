@@ -19,8 +19,10 @@ D5    a sliver: across the edge hit is a face far narrower than the radius
 D6    nothing: it fits, but OCCT failed anyway (set by the caller)
 ====  =======================================================================
 
-Only straight edges between flat faces are measured; anything else reports
-``None`` and the caller falls back on ``feasibility``'s neighbour bound.
+Measured: straight edges between flat faces, and circles where a cylinder
+meets a flat face square to its axis (a boss's root or top, a hole's rim).
+Anything else reports ``None`` and the caller falls back on ``feasibility``'s
+neighbour bound.
 """
 import math
 from dataclasses import dataclass, field
@@ -56,6 +58,7 @@ class Side:
     widths: list          # distance to the first thing hit, per station
     blockers: list        # what was hit, per station (an edge, or None)
     kinds: list           # its class, per station
+    directions: list = field(default_factory=list)  # the walk's direction, per station
 
 
 @dataclass
@@ -76,7 +79,9 @@ class Diagnosis:
 
     @property
     def fits_as_asked(self):
-        return self.fit is None or self.radius <= self.fit + 1e-9
+        # Strictly: a contact line that just reaches the face's edge is where
+        # OCCT fails (a 10 mm box at 5, a boss root touching the plate's side).
+        return self.fit is None or self.radius < self.fit - 1e-9
 
     def text(self):
         if self.fit is None:
@@ -90,7 +95,7 @@ def _inward(face, edge, point):
     """The unit direction in ``face``, at right angles to ``edge``, into the face."""
     import Part
 
-    direction = edge.Curve.Direction
+    direction = edge.tangentAt(edge.Curve.parameter(point))
     normal = face.normalAt(*face.Surface.parameter(point))
     inward = normal.cross(direction)
     inward.normalize()
@@ -125,6 +130,19 @@ def _walk(face, edge, point, inward, reach):
             if best is None or along < best:
                 best, hit = along, other
     return best, hit
+
+
+def _across_disk(face, edge, point, inward):
+    """Walking a flat face toward a circle's centre, the same blend comes the
+    other way: its contact circle shrinks to a point. The chord's length, to
+    be shared like any overlap; ``None`` when the walk heads outward."""
+    if edge.Curve.TypeId != "Part::GeomCircle" or face.Surface.TypeId != "Part::GeomPlane":
+        return None
+    to_centre = edge.Curve.Center - point
+    along = to_centre.dot(inward)
+    if along <= 1e-9:
+        return None
+    return 2.0 * along
 
 
 def _requested(edge, specs):
@@ -255,8 +273,19 @@ def measurable(shape, edge):
     except Exception:
         return False  # an edge with no curve of its own (a pole, a seam)
     faces = geometry.adjacent_faces(shape, edge)
-    return (curve == "Part::GeomLine" and len(faces) == 2
-            and all(f.Surface.TypeId == "Part::GeomPlane" for f in faces))
+    if len(faces) != 2:
+        return False
+    kinds = sorted(f.Surface.TypeId for f in faces)
+    if curve == "Part::GeomLine":
+        return kinds == ["Part::GeomPlane", "Part::GeomPlane"]
+    if curve == "Part::GeomCircle" and kinds == ["Part::GeomCylinder", "Part::GeomPlane"]:
+        # A cross-section of the cylinder: square to the edge, the walk is a
+        # radial line on the plane and a straight line along the cylinder.
+        cylinder = next(f for f in faces if f.Surface.TypeId == "Part::GeomCylinder")
+        axis = cylinder.Surface.Axis
+        return abs(abs(axis.getAngle(edge.Curve.Axis)) % math.pi) < 1e-6 or \
+            abs(axis.getAngle(edge.Curve.Axis) - math.pi) < 1e-6
+    return False
 
 
 def _radius_at(spec, t):
@@ -285,9 +314,22 @@ def diagnose_edge(shape, spec, specs):
 
     for face, inward in zip(faces, inwards, strict=True):
         side = Side(face, inward, setback, [], [], [])
+        straight = edge.Curve.TypeId == "Part::GeomLine"
         for t in STATIONS:
             point = _station_point(edge, t)
+            if not straight:  # square to a circle turns with it
+                inward = _inward(face, edge, point)
+                if inward is None:
+                    side.widths.append(None)
+                    side.blockers.append(None)
+                    side.kinds.append("")
+                    side.directions.append(None)
+                    continue
+            side.directions.append(inward)
             width, blocker = _walk(face, edge, point, inward, reach)
+            chord = _across_disk(face, edge, point, inward)
+            if chord is not None and (width is None or chord < width):
+                width, blocker = chord, edge
             side.widths.append(width)
             side.blockers.append(blocker)
             side.kinds.append(
@@ -304,7 +346,10 @@ def diagnose_edge(shape, spec, specs):
                 continue
             allowed = width / side.setback
             other = _requested(side.blockers[i], specs) if side.blockers[i] else None
-            if other is not None:
+            if other is not None and side.blockers[i].isSame(edge):
+                allowed *= _share_with_itself(spec, edge, point, width,
+                                              side.directions[i], t)
+            elif other is not None:
                 allowed *= _share(spec, other, shape, side, i, point, t)
             if station is None or allowed < station[0]:
                 station = (allowed, side, i)
@@ -329,6 +374,16 @@ def diagnose_edge(shape, spec, specs):
         found.blocker = side.blockers[i]
         found.face = side.face
     return found
+
+
+def _share_with_itself(spec, edge, point, chord, direction, t):
+    """Across a disk the blend meets itself: share the chord with the radius
+    it has where the chord lands (the opposite side, under a law)."""
+    landing = point + direction * chord
+    first, last = edge.FirstParameter, edge.LastParameter
+    there = (edge.Curve.parameter(landing) - first) / (last - first)
+    mine, theirs = _radius_at(spec, t), _radius_at(spec, min(1.0, max(0.0, there)))
+    return 0.5 if mine + theirs <= 0 else mine / (mine + theirs)
 
 
 def _share(spec, other, shape, side, i, point, t):

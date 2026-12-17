@@ -325,8 +325,16 @@ the class. Order matters: an obstacle (an inner loop whose walls are smaller
 than the face) beats an overlap even when its rim is requested too; a support
 face narrower than half the radius is a sliver whatever bounds it; neighbours
 sharing a vertex with the edge are ignored (corners are pre-flight's job,
-and counting them flagged the star's points). Straight edges between flat
-faces only; anything else is unmeasured and falls back on `feasibility`.
+and counting them flagged the star's points). Measured: straight edges between
+flat faces, and circles where a cylinder meets a flat face square to its axis
+(the walk is radial on the plane, along a generatrix on the cylinder, and its
+direction is taken per station). Walking a disk toward its centre the blend
+meets itself across the chord: shared like an overlap, with the radius where
+the chord lands, it gives the disk radius (`cylinder-rim`: 5). A contact line
+that only just reaches the face's edge does **not** fit (`fits_as_asked` is
+strict): OCCT fails there (`boss-root-oversized`: D2 at 6, now offered 5.82
+in 0.05 s instead of a bisection). Anything else is unmeasured and falls back
+on `feasibility`.
 
 **Exact bridges are strategies** at the end of `strategies.ORDER`
 (`PLAIN + bridge.EXACT`), so they get validation, crash isolation and "last
