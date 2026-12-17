@@ -138,9 +138,13 @@ class _ExpandToFeatures:
         if fillet is None:
             FreeCAD.Console.PrintWarning(
                 "Blend: %s stays an advanced blend: %s.\n" % (blend.Label, why))
-        else:
+        elif fillet.TypeId == "Part::Fillet":
             FreeCAD.Console.PrintMessage(
                 "Blend: %s is now a stock Part Fillet.\n" % fillet.Label)
+        else:
+            FreeCAD.Console.PrintMessage(
+                "Blend: now stock features: %s fillets %s before %s.\n"
+                % (fillet.Base.Label, fillet.Base.Base.Label, fillet.Label))
 
 
 def register():

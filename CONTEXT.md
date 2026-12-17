@@ -372,11 +372,16 @@ renumbering and law changes. A split edge loses the link, exactly as an OCCT
 fillet's face does (measured). FreeCAD 1.1's `getElement` returns sub-shapes
 with no map, so there the names stay wedge-derived.
 
-**Expand to stock features**: only an as-asked `all_at_once` blend has a stock
-counterpart (`Part::Fillet`); every bridge says why it stays.
+**Expand to stock features**: an as-asked `all_at_once` blend becomes a
+`Part::Fillet`. An R1 blend whose base is a `Part::Cut` (or `Part::Fuse`) with
+the hole (or boss) as its tool becomes a `Part::Fillet` on the Cut's own base,
+made the Cut's new base: the fillet before the feature, which is R1's result,
+all stock (`feature._fillet_before_feature`; checked against the blend's
+volume and undone if it differs; probed in the GUI, one undo restores it).
+Every other bridge says why it stays.
 
-Corpus: 71 cases, 24 labelled with an overflow class and the treatments that
-are a right answer (`Case.overflow`, `Case.accepts`). 5 rescued exactly, 17
+Corpus: 78 cases, 27 labelled with an overflow class and the treatments that
+are a right answer (`Case.overflow`, `Case.accepts`). 5 rescued exactly, 20
 offered an accepted suggestion, 0 wrong treatments, 0 suggestions invalid, on
 both builds. R6 (staged) measured and dropped: the two overflow cases with no
 offer (`rib-root-meets-plate-edge`, `shell-outward-all-edges`) are OCCT failures at any radius.

@@ -297,3 +297,32 @@ def test_a_full_round_on_a_tapered_rib_is_tangent_to_its_slanted_walls():
                 n1 = wall.normalAt(*wall.Surface.parameter(middle))
                 n2 = rounds[0].normalAt(*rounds[0].Surface.parameter(middle))
                 assert n1.getAngle(n2) < 1e-6
+
+
+def test_expand_puts_the_fillet_before_a_hole_modelled_as_its_own_cut(doc):
+    import FreeCAD
+    from corpus import cases
+    from freecad.blend import advanced, feature
+
+    box = doc.addObject("Part::Box", "Box")
+    box.Length, box.Width, box.Height = 20, 20, 10
+    hole = doc.addObject("Part::Cylinder", "Hole")
+    hole.Radius, hole.Height = 2, 10
+    hole.Placement.Base = FreeCAD.Vector(3.5, 3.5, 0)
+    cut = doc.addObject("Part::Cut", "Cut")
+    cut.Base, cut.Tool = box, hole
+    doc.recompute()
+    specs = [(e, 3.0) for e in cases.TWO_TOP_EDGES_AT_ORIGIN(cut.Shape)]
+    blend = advanced.create(doc, cut, specs)
+    assert blend.Strategy == "bridge_r1"
+    volume = blend.Shape.Volume
+
+    result, why = feature.expand(blend)
+    assert why is None and result is cut
+    assert cut.Base.TypeId == "Part::Fillet" and cut.Base.Base is box
+    assert cut.Shape.Volume == pytest.approx(volume)
+    assert doc.getObject("Blend") is None
+
+    box.Height = 12  # still parametric, all stock
+    doc.recompute()
+    assert cut.Shape.isValid() and cut.Shape.BoundBox.ZMax == pytest.approx(12)

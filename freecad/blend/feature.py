@@ -69,7 +69,9 @@ def _native_fillet(doc, base, specs, name):
 #: Why a bridge has no stock counterpart, for "Expand to features".
 NO_NATIVE = {
     "bridge_r1": "stock FreeCAD has no feature that suppresses a hole or boss "
-                 "(Part Defeaturing is a one-off command, not a parametric object)",
+                 "(Part Defeaturing is a one-off command, not a parametric object). "
+                 "Model the hole as its own Part Cut (or the boss as its own Part "
+                 "Fuse) and the fillet can go before it",
     "bridge_r2": "the blend is built from cross-sections against extended faces, "
                  "which no stock fillet does",
     "bridge_r3": "stock fillets have no cliff edge option",
@@ -89,6 +91,10 @@ def expand(blend):
     if getattr(blend, "Accept", ""):
         return None, ("the blend uses a bridge you accepted (%s), which stock FreeCAD "
                       "cannot build" % blend.Accept)
+    if blend.Strategy == "bridge_r1":
+        done = _fillet_before_feature(blend)
+        if done is not None:
+            return done, None
     if blend.Strategy in NO_NATIVE:
         return None, NO_NATIVE[blend.Strategy]
     if blend.Strategy != NATIVE_STRATEGY:
@@ -113,3 +119,57 @@ def expand(blend):
     fillet.Label = label
     doc.recompute()
     return fillet, None
+
+
+#: Booleans whose second shape can be the feature R1 suppressed.
+FEATURE_BOOLEANS = ("Part::Cut", "Part::Fuse")
+
+
+def _fillet_before_feature(blend):
+    """R1 as stock features: when the base is a Cut (or Fuse) whose tool is the
+    hole (or boss), fillet the Cut's own base and make that its new base, so
+    the fillet comes first. The same part R1 built, and every piece of it is
+    stock and parametric. ``None`` when the base is not built that way, or the
+    chain does not give the same part (then nothing is changed).
+    """
+    from freecad.blend import advanced
+
+    base, names = advanced._link(blend)
+    if base.TypeId not in FEATURE_BOOLEANS or base.Base is None or base.Tool is None:
+        return None
+    prior = base.Base
+    edges, _notes, _recovered = advanced.resolve(base.Shape, names, blend.Fingerprints)
+    specs = advanced._specs(blend, edges)
+    if any(geometry.is_law(spec) for spec in specs):
+        return None
+    moved = []
+    for spec in specs:
+        found = geometry.locate(prior.Shape, spec[0], extended=True)
+        if not found:
+            return None  # the edge only exists once the feature is there
+        moved += [(edge, *spec[1:]) for edge in found
+                  if not any(edge.isSame(m[0]) for m in moved)]
+    doc = blend.Document
+    target = blend.Shape.copy()
+    fillet = _native_fillet(doc, prior, moved, blend.Name + "Fillet")
+    base.Base = fillet
+    doc.recompute()
+    same = ("Invalid" not in fillet.State and "Invalid" not in base.State
+            and base.Shape.isValid()
+            and abs(base.Shape.Volume - target.Volume) <= 1e-6 * max(1.0, target.Volume)
+            and base.Shape.BoundBox.isInside(target.BoundBox.Center))
+    if not same:
+        base.Base = prior
+        doc.removeObject(fillet.Name)
+        doc.recompute()
+        return None
+    _hide(prior)
+    _hide(fillet)
+    for parent in blend.InList:
+        parent.replaceObject(blend, base)
+    doc.removeObject(blend.Name)
+    view = getattr(base, "ViewObject", None)
+    if view is not None:
+        view.Visibility = True
+    doc.recompute()
+    return base
