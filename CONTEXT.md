@@ -201,6 +201,14 @@ suggestions back as BREPs plus JSON, validated again here). The panel uses
 outlives FreeCAD (its stdin closes). `Model.check` caches its last report by
 request, so OK straight after Check does not solve again.
 
+Suggestions do not hold up a failed Check: `isolation.suggest_later` sends the
+job and returns a `Pending`; the report says "Looking for something that would
+work instead..." and the panel polls it from a `QTimer` (150 ms), filling the
+list when the worker answers. Only the reader thread touches the pipe; BREPs
+are imported and validated on the GUI thread. A worker takes one job at a time
+(`Worker.submit` waits out the one in flight). Probed on `rib-top-2mm`: the
+reason after 0.78 s, the suggestions 1.35 s later.
+
 - In the GUI `sys.executable` is `FreeCAD.exe`; `python_executable()` finds the
   `python.exe` beside it (checked from `FreeCADCmd.exe`).
 - `-I` drops the script's folder from `sys.path`, so the worker is given its

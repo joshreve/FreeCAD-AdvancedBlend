@@ -246,3 +246,22 @@ def test_ok_after_check_does_not_solve_again(doc, monkeypatch):
     model.rows[0].radius = 0.4
     model.check(isolation.NEVER)
     assert calls == [1]
+
+
+def test_a_failed_check_does_not_wait_for_the_suggestions(doc):
+    import time
+
+    from freecad.blend import isolation, panel
+
+    part, names = _rib(doc)
+    isolation.solve(part.Shape, [(part.Shape.Edges[0], 0.1)])  # warm the worker
+    model = panel.Model(part, names, radius=1.2)
+    report = model.check(isolation.ALWAYS)
+    assert not report.ok
+    if report.pending:
+        assert "Looking for" in report.text()
+    deadline = time.monotonic() + 60
+    while report.pending and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert "full-round" in [s.key for s in report.suggestions]
+    assert "Instead, you could" in report.text()

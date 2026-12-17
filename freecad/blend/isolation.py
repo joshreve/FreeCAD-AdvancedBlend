@@ -177,19 +177,61 @@ def suggest(shape, specs, names=None, timeout=TIMEOUT, extra_paths=()):
 
     Returns the validated suggestions; none if the worker died or timed out.
     """
-    import Part
+    return suggest_later(shape, specs, names, timeout, extra_paths).result()
+
+
+def suggest_later(shape, specs, names=None, timeout=TIMEOUT, extra_paths=()):
+    """Start :func:`suggest` and return at once: a :class:`Pending` to poll,
+    so the panel can show why a blend failed while the worker looks for
+    alternatives."""
+    import shutil
 
     from freecad.blend import _worker
-    from freecad.blend.bridge import Suggestion
 
     edges, radii, laws = _worker.encode_specs(shape, specs)
-    offers = []
-    with tempfile.TemporaryDirectory(prefix="blend-") as folder:
-        source = os.path.join(folder, "source.brep")
+    folder = tempfile.mkdtemp(prefix="blend-")
+    source = os.path.join(folder, "source.brep")
+    try:
         shape.exportBrep(source)
         job = {"kind": "suggest", "source": source, "edges": edges, "radii": radii,
                "laws": laws, "names": names}
-        lines, _ = _worker_for(extra_paths).run(job, timeout)
+        handle = _worker_for(extra_paths).submit(job, timeout)
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return Pending(handle, shape, folder)
+
+
+class Pending:
+    """Suggestions on their way from the worker."""
+
+    def __init__(self, job, shape, folder):
+        self.job = job
+        self.shape = shape
+        self.folder = folder
+        self._offers = None
+
+    def ready(self):
+        return self._offers is not None or self.job.poll()
+
+    def result(self):
+        """The suggestions, waiting for them if they are not in yet."""
+        if self._offers is None:
+            lines, _ = self.job.wait()
+            try:
+                self._offers = self._read(lines)
+            finally:
+                import shutil
+                shutil.rmtree(self.folder, ignore_errors=True)
+        return self._offers
+
+    def _read(self, lines):
+        import Part
+
+        from freecad.blend import _worker
+        from freecad.blend.bridge import Suggestion
+
+        offers = []
         for line in lines:
             kind, _, rest = line.partition(" ")
             if kind != "SUGG":
@@ -197,13 +239,14 @@ def suggest(shape, specs, names=None, timeout=TIMEOUT, extra_paths=()):
             found = json.loads(rest)
             candidate = Part.Shape()
             candidate.importBrep(found["shape"])
-            if not validation.validate(candidate, source=shape):
+            if not validation.validate(candidate, source=self.shape):
                 continue
             offers.append(Suggestion(
                 found["recipe"], found["text"], candidate,
-                _worker.decode_specs(shape, found["edges"], found["radii"], found["laws"]),
+                _worker.decode_specs(self.shape, found["edges"], found["radii"],
+                                     found["laws"]),
                 found["covers"], found["key"]))
-    return offers
+        return offers
 
 
 class Worker:
@@ -217,6 +260,7 @@ class Worker:
         self.paths = list(paths)
         self.proc = None
         self.lines = None
+        self.current = None  # the Job in flight
 
     @property
     def alive(self):
@@ -250,6 +294,7 @@ class Worker:
         self.errors = (self.errors + [line])[-20:]
 
     def stop(self):
+        self.current = None
         if self.proc is not None:
             if self.proc.poll() is None:
                 self.proc.kill()
@@ -257,39 +302,89 @@ class Worker:
             self.proc = None
 
     def run(self, job, timeout):
-        """Send ``job``; return ``(lines, ended)``.
+        """Send ``job`` and wait for it; return ``(lines, ended)``.
 
         ``ended`` is ``"done"``, ``"timeout"`` (the worker was killed) or the
         exit code of a worker that died. ``lines`` are what it printed for this
         job, READY and DONE left out.
         """
-        import queue
+        return self.submit(job, timeout).wait()
+
+    def submit(self, job, timeout):
+        """Send ``job`` without waiting: a :class:`Job` to poll or wait on.
+
+        One job at a time: an earlier one still running is waited for first.
+        """
         import time
 
+        if self.current is not None:
+            self.current.wait()
         if not self.alive:
             self.stop()
             self.start()
-        deadline = time.monotonic() + timeout
         try:
             self.proc.stdin.write(json.dumps(job) + "\n")
             self.proc.stdin.flush()
         except OSError:
-            pass  # it died already: the read below sees the end
-        lines = []
-        while True:
+            pass  # it died already: reading sees the end
+        self.current = Job(self, time.monotonic() + timeout)
+        return self.current
+
+
+class Job:
+    """One job sent to a :class:`Worker`, read as its lines arrive."""
+
+    def __init__(self, worker, deadline):
+        self.worker = worker
+        self.deadline = deadline
+        self.lines = []
+        self.ended = None
+
+    def poll(self):
+        """Read what has arrived; True once the job is over."""
+        import queue
+        import time
+
+        while self.ended is None:
             try:
-                line = self.lines.get(timeout=max(0.0, deadline - time.monotonic()))
+                line = self.worker.lines.get_nowait()
             except queue.Empty:
-                self.stop()
-                return lines, "timeout"
-            if line is None:
-                code = self.proc.wait()
-                self.proc = None
-                return lines, code
-            if line == "DONE":
-                return lines, "done"
-            if line != "READY":
-                lines.append(line)
+                if time.monotonic() > self.deadline:
+                    self._end("timeout")
+                    self.worker.stop()
+                break
+            self._take(line)
+        return self.ended is not None
+
+    def wait(self):
+        import queue
+        import time
+
+        while self.ended is None:
+            try:
+                line = self.worker.lines.get(
+                    timeout=max(0.0, self.deadline - time.monotonic()))
+            except queue.Empty:
+                self._end("timeout")
+                self.worker.stop()
+                break
+            self._take(line)
+        return self.lines, self.ended
+
+    def _take(self, line):
+        if line is None:
+            proc = self.worker.proc
+            self._end(proc.wait() if proc is not None else -1)
+            self.worker.proc = None
+        elif line == "DONE":
+            self._end("done")
+        elif line != "READY":
+            self.lines.append(line)
+
+    def _end(self, how):
+        self.ended = how
+        if self.worker.current is self:
+            self.worker.current = None
 
 
 _WORKERS = {}

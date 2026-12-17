@@ -158,7 +158,8 @@ class Model:
         if mode == isolation.NEVER:
             offered = bridge.suggest(self.shape, self.specs(), names=self.names())
         else:
-            offered = isolation.suggest(self.shape, self.specs(), names=self.names())
+            # Started, not waited for: the panel shows why first.
+            offered = isolation.suggest_later(self.shape, self.specs(), names=self.names())
         return Report(result, attempts, self.names(), why=why, suggestions=offered)
 
     def apply(self, suggestion):
@@ -200,8 +201,23 @@ class Report:
         self.names = names
         self._message = message
         self.why = list(why)
-        self.suggestions = list(suggestions)
+        # A list, or an isolation.Pending still being worked out.
+        self._suggestions = suggestions if hasattr(suggestions, "ready") \
+            else list(suggestions)
         self.accepted = accepted
+
+    @property
+    def pending(self):
+        """True while the suggestions are still being looked for."""
+        found = self._suggestions
+        return hasattr(found, "ready") and not found.ready()
+
+    @property
+    def suggestions(self):
+        """The suggestions, waiting for them if they are still on their way."""
+        if hasattr(self._suggestions, "ready"):
+            self._suggestions = self._suggestions.result()
+        return self._suggestions
 
     @property
     def ok(self):
@@ -222,7 +238,9 @@ class Report:
         text = self._text()
         if self.why and not self.ok:
             text += "\nWhy:\n" + "\n".join("  " + line for line in self.why)
-        if self.suggestions and not self.ok:
+        if self.pending and not self.ok:
+            text += "\nLooking for something that would work instead..."
+        elif self.suggestions and not self.ok:
             text += "\nInstead, you could (pick one below, Preview, then Apply):\n"
             text += "\n".join("  %d. %s" % (i + 1, s.text)
                               for i, s in enumerate(self.suggestions))
@@ -358,6 +376,7 @@ class TaskPanel:
         self.offers.setVisible(bool(model.accepted))
         self._offered = []
         self._ghost = None
+        self._waiting = None  # a Report whose suggestions are on their way
 
         self._filling = False
         self._fill()
@@ -467,8 +486,34 @@ class TaskPanel:
         self.status.setPlainText(report.text())
         if report.offending():
             self._select(report.offending())
-        self._offer(report.suggestions)
+        if report.pending:
+            self._await(report)
+        else:
+            self._offer(report.suggestions)
         return report
+
+    def _await(self, report):
+        """Fill in the suggestions when the worker has them, without blocking."""
+        from PySide import QtCore
+
+        self._offer([])
+        self._waiting = report
+        timer = QtCore.QTimer(self.form)
+        timer.setInterval(150)
+
+        def tick():
+            if self._waiting is not report:
+                timer.stop()  # a newer check took over
+                return
+            if report.pending:
+                return
+            timer.stop()
+            self._waiting = None
+            self.status.setPlainText(report.text())
+            self._offer(report.suggestions)
+
+        timer.timeout.connect(tick)
+        timer.start()
 
     # --- suggestions ---------------------------------------------------------
 
@@ -547,6 +592,7 @@ class TaskPanel:
         import FreeCADGui
 
         self._clear_ghost()
+        self._waiting = None
         FreeCADGui.Control.closeDialog()
         if self.blend is not None:
             self._swap_visibility(editing=False)
