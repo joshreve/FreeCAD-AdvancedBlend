@@ -376,7 +376,7 @@ Corpus: 71 cases, 24 labelled with an overflow class and the treatments that
 are a right answer (`Case.overflow`, `Case.accepts`). 5 rescued exactly, 17
 offered an accepted suggestion, 0 wrong treatments, 0 suggestions invalid, on
 both builds. R6 (staged) measured and dropped: the two overflow cases with no
-offer (`rib-root`, `shell-outward-all-edges`) are OCCT failures at any radius.
+offer (`rib-root-meets-plate-edge`, `shell-outward-all-edges`) are OCCT failures at any radius.
 
 ## Next
 

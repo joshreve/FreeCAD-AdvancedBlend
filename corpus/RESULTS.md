@@ -1,12 +1,12 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 55 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 56 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
 | | |
 |---|---|
-| cases | 76 |
+| cases | 77 |
 | stock silently invalid | 11 |
 | stock crashed | 1 |
 | stock failed loudly | 16 |
@@ -40,7 +40,8 @@ filleted-box-all-edges             valid               valid (all_at_once)
 chamfered-box-all-edges            valid               valid (all_at_once)
 thin-plate-edges                   valid               valid (all_at_once)
 thin-plate-corners-past-thickness  valid               valid (all_at_once)
-rib-root                           failed              refused after 5 tries
+rib-root                           valid               valid (all_at_once)
+rib-root-meets-plate-edge          failed              refused after 5 tries
 rib-top                            SILENTLY-INVALID    suggested (R4, R5)
 shell-rim                          valid               valid (all_at_once)
 shell-rim-oversized                failed              suggested (R4, R5)

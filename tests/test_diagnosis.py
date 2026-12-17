@@ -21,7 +21,7 @@ def _diagnose(name):
     ("step-sliver", "D5"),
     ("step-0.2", "D5"),
     ("slot-floor-overlap", "D3"),
-    ("rib-root", "D6"),
+    ("rib-root-meets-plate-edge", "D6"),
 ])
 def test_each_overflow_case_gets_its_class(name, kind):
     found = {d.kind for d in _diagnose(name) if d.kind}

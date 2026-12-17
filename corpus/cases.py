@@ -395,6 +395,14 @@ def TWO_TOP_EDGES_AT_ORIGIN(shape):
 
 
 def RIB_ROOT(shape):
+    """The two concave edges where the rib's sides meet the plate."""
+    return [e for e in _flat_at(3)(shape) if 14 < e.BoundBox.XMin < 16
+            and e.BoundBox.XLength < 1e-6]
+
+
+def RIB_ROOT_AND_PLATE(shape):
+    """The root edges, and the plate's two top edges that start where the rib
+    ends flush with the plate: concave meeting convex at a vertex."""
     return [e for e in _flat_at(3)(shape) if 14 < e.BoundBox.XMin < 16]
 
 
@@ -468,7 +476,10 @@ CASES = [
          "Radius past the plate thickness. Legitimate: the corner fillet grows into "
          "the 50 mm plan directions, not the thickness."),
     Case("rib-root", lambda: _ribbed_plate(), RIB_ROOT, 2.0,
-         "Concave fillets at the foot of a 1 mm rib.",
+         "Concave fillets at the foot of a 1 mm rib, both sides."),
+    Case("rib-root-meets-plate-edge", lambda: _ribbed_plate(), RIB_ROOT_AND_PLATE, 2.0,
+         "The root fillets and two convex plate edges meeting them where the "
+         "rib ends flush: OCCT fails at any radius.",
          overflow="D6", accepts=('R1', 'R2', 'R3', 'R5', 'R6')),
     Case("rib-top", lambda: _ribbed_plate(), TOP_EDGES, 0.6,
          "Both top edges of a 1 mm rib at 0.6: the fillets overlap.",
