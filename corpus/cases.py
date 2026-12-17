@@ -21,6 +21,12 @@ class Case:
     radius: float | Callable
     note: str
     source: str = "observed"
+    #: For a request that does not fit as asked: why not (D1-D6, see the
+    #: bridge plan), and the treatments that would be a right answer. "R1"-"R3"
+    #: build the blend exactly; "R4"-"R6" are approximations offered as
+    #: suggestions; "refuse" means saying no, with the reason, is right.
+    overflow: str = ""
+    accepts: tuple = ()
 
 
 # --- Shapes ------------------------------------------------------------------
@@ -90,6 +96,51 @@ def _boss():
 def _pocket():
     import Part
     return Part.makeBox(30, 30, 10).cut(Part.makeBox(10, 10, 5, _v(10, 10, 5)))
+
+
+def _blind_hole(x, depth):
+    import Part
+    return Part.makeBox(20, 20, 10).cut(Part.makeCylinder(3, depth, _v(x, 10, 10 - depth)))
+
+
+def _slot_near_edge():
+    import Part
+    return Part.makeBox(30, 20, 10).cut(Part.makeBox(10, 3, 10, _v(10, 1.5, 0)))
+
+
+def _boss_near_edge():
+    import Part
+    return Part.makeBox(30, 20, 5).fuse(
+        Part.makeCylinder(1, 3, _v(15, 2.5, 5))).removeSplitter()
+
+
+def _hole_near_corner():
+    import Part
+    return Part.makeBox(20, 20, 10).cut(Part.makeCylinder(2, 10, _v(3.5, 3.5, 0)))
+
+
+def _step(height):
+    def build():
+        import Part
+        return Part.makeBox(20, 10, 10).fuse(
+            Part.makeBox(10, 10, 10 + height, _v(10, 0, 0))).removeSplitter()
+    return build
+
+
+def _wall_on_plate(width=2.0, height=3.0):
+    def build():
+        import Part
+        return Part.makeBox(30, 30, 3).fuse(
+            Part.makeBox(width, 30, height, _v(14, 0, 3))).removeSplitter()
+    return build
+
+
+def _slot(width=2.0, depth=5.0):
+    def build():
+        import Part
+        return Part.makeBox(30, 20, 10).cut(
+            Part.makeBox(width, 20, depth, _v(15 - width / 2, 0, 10 - depth)))
+    return build
 
 
 def _filleted_box():
@@ -288,6 +339,39 @@ def SHELL_INNER_EDGES(shape):
     ]
 
 
+def WALL_FOOT(shape):
+    """The concave edges where an upright wall meets its plate (z=3)."""
+    return [e for e in _flat_at(3)(shape)
+            if 13 < e.BoundBox.XMin < 17 and abs(e.BoundBox.XMin - e.BoundBox.XMax) < 1e-6]
+
+
+def FRONT_TOP(shape):
+    """The straight top edge along the front (y=0)."""
+    return [e for e in TOP_EDGES(shape)
+            if abs(e.BoundBox.YMax) < 1e-6 and _curve_type(e) == "Part::GeomLine"]
+
+
+def FRONT_LONG_EDGES(shape):
+    """Both long edges of the front face of a plate (top and bottom)."""
+    box = shape.BoundBox
+    return [e for e in LINES(shape)
+            if abs(e.BoundBox.YMax - box.YMin) < 1e-6
+            and e.BoundBox.XLength > box.XLength - 1e-6]
+
+
+def SLOT_FLOOR(shape):
+    """The two concave edges along the bottom of a slot."""
+    box = shape.BoundBox
+    return [e for e in _flat_at(5)(shape)
+            if e.BoundBox.YLength > box.YLength - 1e-6 and 13 < e.BoundBox.XMin < 17]
+
+
+def TWO_TOP_EDGES_AT_ORIGIN(shape):
+    """The top edges along x=0 and y=0, meeting at the origin corner."""
+    return [e for e in TOP_EDGES(shape) if _curve_type(e) == "Part::GeomLine"
+            and (abs(e.BoundBox.XMax) < 1e-6 or abs(e.BoundBox.YMax) < 1e-6)]
+
+
 def RIB_ROOT(shape):
     return [e for e in _flat_at(3)(shape) if 14 < e.BoundBox.XMin < 16]
 
@@ -339,7 +423,8 @@ CASES = [
     Case("box-all-edges-modest", _box(), ALL_EDGES, 2.0, "All 12 edges, comfortable radius."),
     Case("box-all-edges-oversized", _box(), ALL_EDGES, 6.0,
          "Radius over half the box. Returns isValid()==False with no error; the "
-         "class that crashes upstream.", "OCCT #1808, #1822"),
+         "class that crashes upstream.", "OCCT #1808, #1822",
+         overflow="D3", accepts=('R5', 'refuse')),
     Case("box-all-edges-at-limit", _box(), ALL_EDGES, 4.999,
          "Just under half the box: the fillets almost meet."),
     Case("box-all-edges-equal-adjacent", _box(), ALL_EDGES, 3.0,
@@ -361,41 +446,51 @@ CASES = [
          "Radius past the plate thickness. Legitimate: the corner fillet grows into "
          "the 50 mm plan directions, not the thickness."),
     Case("rib-root", lambda: _ribbed_plate(), RIB_ROOT, 2.0,
-         "Concave fillets at the foot of a 1 mm rib."),
+         "Concave fillets at the foot of a 1 mm rib.",
+         overflow="D6", accepts=('R1', 'R2', 'R3', 'R5', 'R6')),
     Case("rib-top", lambda: _ribbed_plate(), TOP_EDGES, 0.6,
-         "Both top edges of a 1 mm rib at 0.6: the fillets overlap."),
+         "Both top edges of a 1 mm rib at 0.6: the fillets overlap.",
+         overflow="D3", accepts=('R4', 'R5')),
     Case("shell-rim", _shelled(-1.0), _flat_at(20), 0.4,
          "Both edges of a 1 mm rim at 0.4."),
     Case("shell-rim-oversized", _shelled(-1.0), _flat_at(20), 1.5,
-         "Rim edges of a 1 mm wall at 1.5: wider than the wall."),
+         "Rim edges of a 1 mm wall at 1.5: wider than the wall.",
+         overflow="D3", accepts=('R4', 'R5')),
     Case("shell-outer", _shelled(-1.0), SHELL_OUTER_EDGES, 3.0,
          "Outside edges of a 1 mm-walled box."),
     Case("shell-outer-through-wall", _shelled(-1.0), SHELL_OUTER_EDGES, 9.0,
          "Outside edges at 9 mm on a 1 mm wall: the fillet cuts through the wall. "
          "BRepCheck passes; only the BOP check sees the self-intersection.",
-         "OCCT #1769 class"),
+         "OCCT #1769 class",
+         overflow="D3", accepts=('R5', 'refuse')),
     Case("shell-outer-oversized", _shelled(-1.0), SHELL_OUTER_EDGES, 11.0,
-         "Outside edges past half the box."),
+         "Outside edges past half the box.",
+         overflow="D3", accepts=('R5', 'refuse')),
     Case("shell-inner", _shelled(-1.0), SHELL_INNER_EDGES, 3.0,
          "Concave inside edges of an open box."),
     Case("shell-all-edges-2mm", _shelled(-2.0), ALL_EDGES, 0.9,
          "Every edge of a 2 mm-walled box, just under half the wall.", "OCCT #1808"),
     Case("shell-all-edges-2mm-half-wall", _shelled(-2.0), ALL_EDGES, 1.0,
-         "Every edge of a 2 mm wall at exactly half the wall.", "OCCT #1808"),
+         "Every edge of a 2 mm wall at exactly half the wall.", "OCCT #1808",
+         overflow="D3", accepts=('R4', 'R5')),
     Case("shell-all-edges-4mm-oversized", _shelled(-4.0), ALL_EDGES, 3.0,
-         "Every edge of a 4 mm wall at 3: rim fillets overlap.", "OCCT #1808"),
+         "Every edge of a 4 mm wall at 3: rim fillets overlap.", "OCCT #1808",
+         overflow="D3", accepts=('R4', 'R5', 'refuse')),
     Case("shell-outward-all-edges", _shelled(1.0), ALL_EDGES, 0.4,
-         "Thickened outwards, every edge at 0.4."),
+         "Thickened outwards, every edge at 0.4.",
+         overflow="D3", accepts=('R5', 'refuse')),
 
     # Holes and pockets
     Case("plate-hole-top-edges", _plate_with_hole(10), STRAIGHT_TOP_EDGES, 4.0,
          "Top edges of a plate with a hole well clear of them."),
     Case("plate-hole-near-edge", _plate_with_hole(4.5), TOP_EDGES, 2.0,
-         "The hole is 1.5 mm from the side; radius 2 does not fit."),
+         "The hole is 1.5 mm from the side; radius 2 does not fit.",
+         overflow="D4", accepts=('R1', 'R2', 'R5')),
     Case("pocket-floor", lambda: _pocket(), _flat_at(5), 2.0,
          "Concave floor edges of a pocket."),
     Case("pocket-floor-oversized", lambda: _pocket(), _flat_at(5), 5.5,
-         "Floor fillet taller than the 5 mm pocket walls."),
+         "Floor fillet taller than the 5 mm pocket walls.",
+         overflow="D2", accepts=('R2', 'R3', 'R5')),
     Case("sphere-pocket", lambda: _sphere_pocket(), ALL_EDGES, 1.0,
          "Spherical scoop out of a box corner."),
     Case("sphere-pocket-large", lambda: _sphere_pocket(), ALL_EDGES, 2.5,
@@ -405,7 +500,8 @@ CASES = [
     Case("boss-root", lambda: _boss(), CIRCLES_AT(5), 2.0,
          "Concave fillet round the foot of a cylinder on a plate."),
     Case("boss-root-oversized", lambda: _boss(), CIRCLES_AT(5), 6.0,
-         "Foot fillet taller than the 5 mm boss. Silently invalid."),
+         "Foot fillet taller than the 5 mm boss. Silently invalid.",
+         overflow="D2", accepts=('R3', 'R5')),
     Case("l-bracket-inner-corner", _l_bracket(), ALL_EDGES, 2.0,
          "Fused L shape, convex and concave edges.", "Abundance #1934"),
     Case("l-bracket-large", _l_bracket(), ALL_EDGES, 4.0, "Fused L shape, larger radius."),
@@ -414,9 +510,11 @@ CASES = [
     Case("coplanar-boxes-unsplit", lambda: _coplanar_boxes(), ALL_EDGES, 2.0,
          "Two boxes side by side, the seam edges still there."),
     Case("step-sliver", lambda: _stepped(), TOP_EDGES, 1.0,
-         "A 0.05 mm step in the top face."),
+         "A 0.05 mm step in the top face.",
+         overflow="D5", accepts=('R1', 'R5')),
     Case("step-sliver-all-edges", lambda: _stepped(), ALL_EDGES, 1.0,
-         "Every edge, including the 0.05 mm step."),
+         "Every edge, including the 0.05 mm step.",
+         overflow="D5", accepts=('R1', 'R5')),
     Case("pipe-cross", lambda: _pipe_cross(), INTERSECTION_EDGES, 1.0,
          "Two equal pipes crossing."),
     Case("pipe-tee", _pipe_tee(3), INTERSECTION_EDGES, 1.0, "A smaller pipe branching off."),
@@ -459,6 +557,42 @@ CASES = [
          "A law on a circular edge: out of the surface builder's scope yet."),
     Case("law-at-a-corner", _box(), CORNER_EDGES, _law([(0, 1), (1, 2)]),
          "Laws on three edges meeting at a corner: needs a corner patch."),
+
+    # Requests that do not fit as asked: the bridge plan's overflow classes
+    Case("blind-hole-near-edge", lambda: _blind_hole(4.5, 5), TOP_EDGES, 2.0,
+         "A blind hole 1.5 mm from the side; radius 2 runs into it.",
+         overflow="D4", accepts=("R1", "R2", "R5")),
+    Case("slot-near-edge", lambda: _slot_near_edge(), FRONT_TOP, 2.5,
+         "A through slot 1.5 mm behind the front edge.",
+         overflow="D4", accepts=("R1", "R2", "R5")),
+    Case("boss-near-edge", lambda: _boss_near_edge(), FRONT_TOP, 3.0,
+         "A small pin standing 1.5 mm behind the front edge.",
+         overflow="D4", accepts=("R1", "R5")),
+    Case("hole-near-corner", lambda: _hole_near_corner(), TWO_TOP_EDGES_AT_ORIGIN, 3.0,
+         "A hole 1.5 mm in from a corner; both corner top edges at 3.",
+         overflow="D4", accepts=("R1", "R2", "R5")),
+    Case("step-0.2", _step(0.2), TOP_EDGES, 1.0,
+         "A 0.2 mm step in the top face, every top edge at 1.",
+         overflow="D5", accepts=("R1", "R5")),
+    Case("wall-foot-oversized", _wall_on_plate(), WALL_FOOT, 4.0,
+         "Concave fillets at the foot of a 3 mm wall, 4 mm tall.",
+         overflow="D2", accepts=("R2", "R3", "R5")),
+    Case("pocket-one-floor-edge-oversized", lambda: _pocket(),
+         lambda s: _flat_at(5)(s)[:1], 5.5,
+         "One pocket floor edge, taller than the 5 mm wall.",
+         overflow="D2", accepts=("R2", "R3", "R5")),
+    Case("rib-top-2mm", _wall_on_plate(2.0, 8.0), TOP_EDGES, 1.2,
+         "Both top edges of a 2 mm rib at 1.2: they overlap.",
+         overflow="D3", accepts=("R4", "R5")),
+    Case("slot-floor-overlap", _slot(), SLOT_FLOOR, 1.5,
+         "Both floor edges of a 2 mm slot at 1.5: they overlap.",
+         overflow="D3", accepts=("R4", "R5")),
+    Case("plate-front-overlap", _box(30, 30, 2), FRONT_LONG_EDGES, 1.5,
+         "Top and bottom front edges of a 2 mm plate at 1.5.",
+         overflow="D3", accepts=("R4", "R5")),
+    Case("rounded-slab-top-oversized", lambda: _rounded_slab(), TOP_EDGES, 3.5,
+         "Top chain of a rounded slab past its 3 mm corner radius: rolls over "
+         "the corners' smooth edges (D1), which OCCT handles itself."),
 
     # Upstream repros
     Case("sewn-half-cylinders", _sewn_half_cylinders(0.0), SEWN_SEAM, 75.0,

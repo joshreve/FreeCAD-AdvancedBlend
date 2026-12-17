@@ -28,7 +28,13 @@ TIMED_OUT = "TIMEOUT"
 
 
 def score(name, mode):
-    """Run one worker. Returns its result dict, with ``outcome`` added."""
+    """Run one worker. Returns its result dict, with ``outcome`` added.
+
+    For a case that does not fit as asked, a valid result must also come from
+    one of the treatments the case accepts, or it is WRONG-TREATMENT: valid,
+    but not a right answer (a hole filled in, say, when the case wants it
+    kept).
+    """
     try:
         proc = subprocess.run(
             [sys.executable, "-I", os.path.join(HERE, "worker.py"), name, mode],
@@ -40,6 +46,8 @@ def score(name, mode):
         if line.startswith("RESULT "):
             result = json.loads(line[len("RESULT "):])
             result["outcome"] = _outcome(mode, result)
+            if mode == "ours":
+                result["outcome"] = _judge_treatment(name, result)
             return result
     tail = (proc.stderr or proc.stdout).strip().splitlines()
     # A Python traceback is a bug in the corpus or the tool; anything else that
@@ -59,6 +67,19 @@ def _outcome(mode, result):
     return "valid" if mode == "stock" else "valid (%s)" % detail
 
 
+def _judge_treatment(name, result):
+    from corpus import cases
+
+    case = cases.CASES[cases.names().index(name)]
+    outcome = result["outcome"]
+    if not case.overflow or not outcome.startswith("valid"):
+        return outcome
+    treatment = result.get("treatment") or ""
+    if treatment not in case.accepts:
+        return "WRONG-TREATMENT (%s)" % (treatment or "as asked")
+    return outcome
+
+
 def run(names, jobs=None):
     jobs = jobs or max(2, (os.cpu_count() or 4) // 2)
     work = [(n, m) for n in names for m in ("stock", "ours")]
@@ -68,8 +89,13 @@ def run(names, jobs=None):
 
 
 def summary(rows):
-    def count(test):
-        return sum(1 for row in rows if test(row[1]["outcome"], row[2]["outcome"]))
+    from corpus import cases
+
+    def count(test, among=rows):
+        return sum(1 for row in among if test(row[1]["outcome"], row[2]["outcome"]))
+
+    labelled = {case.name for case in cases.CASES if case.overflow}
+    overflow = [row for row in rows if row[0] in labelled]
 
     def bad(stock):
         return stock in ("SILENTLY-INVALID", CRASH)
@@ -88,6 +114,10 @@ def summary(rows):
         "beyond stock, built": count(lambda s, o: s == "n/a" and o.startswith("valid")),
         "beyond stock, refused": count(lambda s, o: s == "n/a" and not o.startswith("valid")),
         "false refusals": count(lambda s, o: s == "valid" and not o.startswith("valid")),
+        "overflow cases": len(overflow),
+        "overflow rescued": count(lambda s, o: o.startswith("valid"), overflow),
+        "overflow offered a suggestion": count(lambda s, o: o.startswith("suggest"), overflow),
+        "wrong treatment": count(lambda s, o: o.startswith("WRONG-TREATMENT")),
         "returned invalid": count(lambda s, o: o == "RETURNED-INVALID"),
         "crashed": count(lambda s, o: o in (CRASH, TIMED_OUT)),
         "worker errors": count(lambda s, o: ERROR in (s, o)),
@@ -144,7 +174,7 @@ def main(argv):
     totals = summary(rows)
     print()
     for key, value in totals.items():
-        print("%-26s %d" % (key, value))
+        print("%-30s %d" % (key, value))
     for name, stock, ours in rows:
         for label, result in (("stock", stock), ("ours", ours)):
             if result.get("faults") or result["outcome"] in (CRASH, ERROR):
@@ -153,7 +183,8 @@ def main(argv):
 
     if "--write" in argv:
         write(rows, totals, seconds)
-    return 1 if totals["returned invalid"] or totals["worker errors"] else 0
+    failed = totals["returned invalid"] or totals["worker errors"] or totals["wrong treatment"]
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

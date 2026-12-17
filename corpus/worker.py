@@ -64,6 +64,19 @@ def ours(shape, specs):
     return None, "refused after %d tr%s" % (len(tried), "y" if len(tried) == 1 else "ies")
 
 
+def _treatment(detail):
+    """Which bridge recipe built a result: "bridge R1: ..." names it.
+
+    A plain strategy is no treatment at all, except the surface builder, whose
+    wedge notches whatever is in its way: R2 (extend and trim) for flat faces.
+    """
+    if not detail:
+        return ""
+    if detail.startswith("bridge "):
+        return detail.split()[1].rstrip(":")
+    return "R2" if detail == "surface_built" else ""
+
+
 def main(name, mode):
     # FreeCAD first: its start-up resets modules imported before it.
     import FreeCAD  # noqa: F401, I001
@@ -73,7 +86,7 @@ def main(name, mode):
 
     shape, specs, _note = cases.build(name)
     result, detail = (stock if mode == "stock" else ours)(shape, specs)
-    out = {"edges": len(specs), "detail": detail}
+    out = {"edges": len(specs), "detail": detail, "treatment": _treatment(detail)}
     if result is not None:
         out["faults"] = oracle.faults(result)
         with contextlib.suppress(Exception):

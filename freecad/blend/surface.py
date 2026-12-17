@@ -120,8 +120,40 @@ def blend_edge(shape, edge, law):
     wedge = Part.makeLoft(profiles, True, count == 2)
     if not wedge.isValid() or wedge.Volume <= 0:
         raise RuntimeError("the blend's wedge did not form a solid")
+    name_from_edge(wedge, shape, edge)
     result = shape.cut(wedge) if convex else shape.fuse(wedge)
     return result.removeSplitter()
+
+
+#: Op code in the element names of surface-built blend faces, as FLT is for
+#: OCCT's fillets: "Edge10;:G;BRG..." reads "generated from Edge10 by a blend".
+OP = "BRG"
+
+
+def name_from_edge(wedge, shape, edge):
+    """Name the wedge's blend face after the base edge it rounds.
+
+    Without this the face's name in the result comes from the wedge's own face
+    numbers, which depend on how the loft happened to be built: change the law
+    and the name could move. Declared as *generated from the edge*, it reads
+    like OCCT's own fillet faces and stays put.
+
+    The blend face is the one face of the wedge that does not touch the edge:
+    the strips lie along it and the end caps meet it at its ends. (Not "the
+    non-planar one": a smooth loft makes the flat strips B-splines too.)
+    """
+    if not getattr(shape, "Tag", 0) or not shape.ElementMapSize:
+        return False  # an unnamed shape has nothing to name from
+    blend = [f for f in wedge.Faces if f.distToShape(edge)[0] > 1e-6]
+    if len(blend) != 1:
+        return False
+    index = next(i for i, e in enumerate(shape.Edges, start=1) if e.isSame(edge))
+    source = shape.getElement("Edge%d" % index)
+    if not source.ElementMapSize:
+        return False  # FreeCAD 1.1: sub-shapes come without their names
+    wedge.Tag = shape.Tag
+    wedge.mapShapes([(source, blend[0])], [], OP)
+    return True
 
 
 def _normal(face, point):
