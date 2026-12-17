@@ -14,7 +14,7 @@ Two rules are non-negotiable, both learned from upstream crash reports:
 * **Never trust the success flag.** Every candidate goes through ``validate``.
 """
 
-from freecad.blend import feasibility
+from freecad.blend import feasibility, geometry
 from freecad.blend import validate as validation
 
 
@@ -31,73 +31,129 @@ class Attempt:
     def ok(self):
         return self.shape is not None and bool(self.verdict)
 
+    @property
+    def detail(self):
+        if self.error:
+            return self.error
+        if self.verdict is not None:
+            return "; ".join(self.verdict.reasons) or "ok"
+        return "no result"
+
     def __repr__(self):
         if self.ok:
             return "<Attempt %s ok>" % self.name
-        detail = self.error or (self.verdict.reasons if self.verdict else "no result")
-        return "<Attempt %s failed: %s>" % (self.name, detail)
+        return "<Attempt %s failed: %s>" % (self.name, self.detail)
+
+
+class EdgeLost(RuntimeError):
+    """An earlier pass consumed an edge a later pass needed."""
 
 
 def _tangency_chains(shape, specs):
-    """Group edges into runs that meet end to end.
+    """Group specs into runs that meet end to end.
 
     OCCT copes far better with a whole smooth chain at once than with its edges
     in arbitrary order.
     """
-    remaining = list(enumerate(specs))
+    remaining = list(specs)
     chains = []
     while remaining:
-        index, (edge, radius) = remaining.pop(0)
-        chain = [(index, edge, radius)]
+        chain = [remaining.pop(0)]
         grew = True
         while grew:
             grew = False
-            for position, (other_index, (other_edge, other_radius)) in enumerate(remaining):
-                points = [v.Point for _, e, _ in chain for v in e.Vertexes]
-                if any(
-                    v.Point.distanceToPoint(p) < 1e-7
-                    for v in other_edge.Vertexes
-                    for p in points
-                ):
-                    chain.append((other_index, other_edge, other_radius))
-                    remaining.pop(position)
+            for position, other in enumerate(remaining):
+                if any(geometry.shares_vertex(other[0], spec[0]) for spec in chain):
+                    chain.append(remaining.pop(position))
                     grew = True
                     break
         chains.append(chain)
     return chains
 
 
+def build(shape, specs):
+    """One maker for every spec: a fresh ``BRepFilletAPI_MakeFillet``.
+
+    Uniform radii go straight to ``makeFillet``. Mixed radii and tapers need
+    per-edge radii, which only ``Part::Fillet`` reaches from Python, so they are
+    built by one in a hidden, temporary document.
+    """
+    shapes = {geometry.radii(spec) for spec in specs}
+    edges = [spec[0] for spec in specs]
+    if len(shapes) == 1:
+        r1, r2 = shapes.pop()
+        if r1 == r2:
+            return shape.makeFillet(r1, edges)
+        return shape.makeFillet(r1, r2, edges)
+    return _part_fillet(shape, specs)
+
+
+def _part_fillet(shape, specs):
+    import FreeCAD
+
+    doc = FreeCAD.newDocument("BlendScratch", hidden=True, temp=True)
+    try:
+        base = doc.addObject("Part::Feature", "Base")
+        base.Shape = shape
+        fillet = doc.addObject("Part::Fillet", "Fillet")
+        fillet.Base = base
+        fillet.Edges = [
+            (_index(shape, spec[0]),) + tuple(geometry.radii(spec)) for spec in specs
+        ]
+        doc.recompute()
+        if "Invalid" in fillet.State or fillet.Shape.isNull():
+            raise RuntimeError("Part::Fillet could not build these radii")
+        return fillet.Shape.copy()
+    finally:
+        FreeCAD.closeDocument(doc.Name)
+
+
+def _index(shape, edge):
+    for index, candidate in enumerate(shape.Edges, start=1):
+        if candidate.isSame(edge):
+            return index
+    raise EdgeLost("edge does not belong to the shape")
+
+
+def _relocate(shape, specs):
+    """Specs whose edges are re-found in ``shape`` after an earlier pass."""
+    moved = []
+    for spec in specs:
+        pieces = geometry.locate(shape, spec[0])
+        if not pieces:
+            raise EdgeLost("an earlier fillet consumed an edge this one needed")
+        moved += [(piece,) + tuple(spec[1:]) for piece in pieces]
+    return moved
+
+
+def in_passes(shape, passes):
+    """Build ``passes`` one after another, each with a fresh maker."""
+    result = shape
+    for specs in passes:
+        if specs:
+            result = build(result, _relocate(result, specs))
+    return result
+
+
 def all_at_once(shape, specs):
     """Fastest path, and correct most of the time."""
-    uniform = {radius for _, radius in specs}
-    if len(uniform) == 1:
-        return shape.makeFillet(uniform.pop(), [edge for edge, _ in specs])
-    result = shape
-    for edge, radius in specs:
-        result = result.makeFillet(radius, [edge])
-    return result
+    return build(shape, specs)
 
 
 def by_tangency_chain(shape, specs):
     """Build whole smooth runs together, one run at a time."""
-    result = shape
-    for chain in _tangency_chains(shape, specs):
-        radii = {radius for _, _, radius in chain}
-        edges = [edge for _, edge, _ in chain]
-        if len(radii) == 1:
-            result = result.makeFillet(radii.pop(), edges)
-        else:
-            for _, edge, radius in chain:
-                result = result.makeFillet(radius, [edge])
-    return result
+    chains = _tangency_chains(shape, specs)
+    if len(chains) < 2:
+        return None  # one chain is all_at_once again
+    return in_passes(shape, chains)
 
 
 def largest_first(shape, specs):
     """Sequential, biggest radius first - small fillets tuck into big ones."""
-    result = shape
-    for edge, radius in sorted(specs, key=lambda s: -s[1]):
-        result = result.makeFillet(radius, [edge])
-    return result
+    if len(specs) < 2:
+        return None
+    ordered = sorted(specs, key=lambda s: -geometry.largest(s))
+    return in_passes(shape, [[spec] for spec in ordered])
 
 
 def defer_equal_adjacent(shape, specs):
@@ -109,20 +165,25 @@ def defer_equal_adjacent(shape, specs):
     deferred = {j for _, j in pairs}
     first = [s for i, s in enumerate(specs) if i not in deferred]
     second = [s for i, s in enumerate(specs) if i in deferred]
+    return in_passes(shape, [first, second])
 
-    result = shape
-    for batch in (first, second):
-        for edge, radius in batch:
-            result = result.makeFillet(radius, [edge])
-    return result
+
+def pre_healed(shape, specs):
+    """Merge split faces first (Abundance #1934), then build all at once."""
+    healed = shape.copy()
+    healed.fix(1e-7, 1e-7, 1e-7)
+    healed = healed.removeSplitter()
+    if healed.isSame(shape) or len(healed.Faces) == len(shape.Faces):
+        return None
+    return build(healed, _relocate(healed, specs))
 
 
 def smallest_first(shape, specs):
     """Last resort: opposite order, which occasionally succeeds where others do not."""
-    result = shape
-    for edge, radius in sorted(specs, key=lambda s: s[1]):
-        result = result.makeFillet(radius, [edge])
-    return result
+    if len(specs) < 2:
+        return None
+    ordered = sorted(specs, key=geometry.smallest)
+    return in_passes(shape, [[spec] for spec in ordered])
 
 
 #: Tried in this order. Cheapest and most likely first.
@@ -131,6 +192,7 @@ ORDER = (
     by_tangency_chain,
     largest_first,
     defer_equal_adjacent,
+    pre_healed,
     smallest_first,
 )
 
@@ -163,7 +225,7 @@ def solve(shape, specs, strategies=ORDER, preflight=True):
             attempts.append(Attempt(strategy.__name__, error="not applicable"))
             continue
 
-        verdict = validation.validate(candidate, source=shape)
+        verdict = validation.validate(candidate, source=shape, specs=specs)
         if warnings:
             verdict.metrics["warnings"] = warnings
         attempts.append(Attempt(strategy.__name__, candidate, verdict))
@@ -184,11 +246,5 @@ def explain(attempts):
 
     lines = ["Tried %d strategies, none produced a valid solid:" % len(attempts)]
     for attempt in attempts:
-        if attempt.error:
-            detail = attempt.error
-        elif attempt.verdict:
-            detail = "; ".join(attempt.verdict.reasons)
-        else:
-            detail = "no result"
-        lines.append("  - %s: %s" % (attempt.name, detail))
+        lines.append("  - %s: %s" % (attempt.name, attempt.detail))
     return "\n".join(lines)

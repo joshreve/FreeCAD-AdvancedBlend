@@ -86,16 +86,29 @@ B0 baseline, identical on 26.3 (OCCT 8.0.2) and 1.1.1 (OCCT 7.8.1):
 | false refusals | **14** |
 | returned invalid | 0 |
 
-So at B0 the tool is honest but timid. The 14 false refusals are B1's target, and
-their causes were found while building the corpus:
+So at B0 the tool was honest but timid. **B1 brought the false refusals to 0**
+(still 8/8 caught, 0 returned invalid, on both builds). The causes:
 
 - **Chaining `makeFillet` on its own result can never work for mixed radii**: the
   edges passed in belong to the original, so the second call raises "edge does not
   belong to the shape". Every non-uniform path in the solver failed this way.
   `Part::Fillet` builds per-edge radii in one maker.
 - **Concave fillets add material.** `validate.py` rejected any volume increase.
-- **`max_radius` falls back to `Length / 4` for edges with no straight neighbour**
-  (circles, tangent chains), and counts tangent and seam edges as neighbours.
+  Fixed by a volume *budget*: each edge's wedge cross-section times its length
+  (`geometry.wedge_area`), bounding the size of the change, not its sign.
+- **`max_radius` counted the wrong neighbours**: degenerate edges (a cone's apex:
+  limit 0), the next arc of a tangent chain, and curved neighbours. And it halved
+  every neighbour, though one whose far end gets no fillet allows its full length.
+- **Tangents on periodic curves**: `Curve.parameter(point)` answers 0 for an arc
+  ending at 2*pi, the far end. Pick the end by position (`geometry._tangent_at`).
+
+Sequential strategies re-find their edges after each pass (`geometry.locate`:
+result edges lying on the original curve). **OCCT propagates a fillet along a
+tangent chain**: round one corner edge of a box and the other two join a smooth
+chain with it, so the next pass fillets both at its radius. The third edge is
+then gone, and the solver raises `EdgeLost` rather than accept the wrong radius.
+Mixed radii and `(edge, r1, r2)` tapers build in one maker through `Part::Fillet`
+in a hidden temp document (`newDocument(hidden=True, temp=True)`, ~3 ms).
 
 ### Corpus facts — do not re-derive
 
@@ -147,13 +160,12 @@ surface-built path cannot serve the case acceptably.
 ## Tests
 
 `.venv-263/Scripts/python -m pytest tests -q` (26.3, primary) and
-`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **18 passing on both.**
+`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **28 passing on both.**
 `test_strategies.py::test_solver_never_returns_an_invalid_shape` sweeps the whole
 corpus and is the invariant that matters most.
 
 ## Next
 
-B1, in order: fix the three false-refusal causes above (measure each against
-`RESULTS.md`), then subprocess crash isolation for the solver, the `AdvancedBlend`
+B1, remaining: subprocess crash isolation for the solver, the `AdvancedBlend`
 feature with toponaming-backed edge references, tangency-chain selection, linear
-variable radius, and the diagnostics panel.
+variable radius in the UI, and the diagnostics panel.

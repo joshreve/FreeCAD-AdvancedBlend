@@ -23,6 +23,7 @@ sys.path.insert(0, ROOT)
 
 TIMEOUT = 300
 CRASH = "CRASH"
+ERROR = "ERROR"
 TIMED_OUT = "TIMEOUT"
 
 
@@ -41,7 +42,10 @@ def score(name, mode):
             result["outcome"] = _outcome(mode, result)
             return result
     tail = (proc.stderr or proc.stdout).strip().splitlines()
-    return {"outcome": CRASH, "exit": proc.returncode, "error": tail[-1] if tail else ""}
+    # A Python traceback is a bug in the corpus or the tool; anything else that
+    # ends a worker without a result is the kernel going down.
+    outcome = ERROR if "Traceback" in proc.stderr else CRASH
+    return {"outcome": outcome, "exit": proc.returncode, "error": tail[-1] if tail else ""}
 
 
 def _outcome(mode, result):
@@ -82,6 +86,7 @@ def summary(rows):
         "false refusals": count(lambda s, o: s == "valid" and not o.startswith("valid")),
         "returned invalid": count(lambda s, o: o == "RETURNED-INVALID"),
         "crashed": count(lambda s, o: o in (CRASH, TIMED_OUT)),
+        "worker errors": count(lambda s, o: ERROR in (s, o)),
     }
 
 
@@ -138,13 +143,13 @@ def main(argv):
         print("%-26s %d" % (key, value))
     for name, stock, ours in rows:
         for label, result in (("stock", stock), ("ours", ours)):
-            if result.get("faults") or result["outcome"] == CRASH:
+            if result.get("faults") or result["outcome"] in (CRASH, ERROR):
                 print("  %s / %s: %s" % (
                     name, label, "; ".join(result.get("faults") or [result.get("error", "")])))
 
     if "--write" in argv:
         write(rows, totals, seconds)
-    return 1 if totals["returned invalid"] else 0
+    return 1 if totals["returned invalid"] or totals["worker errors"] else 0
 
 
 if __name__ == "__main__":

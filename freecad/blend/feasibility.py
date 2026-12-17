@@ -17,6 +17,8 @@ refusal is its own failure mode, so the gate is deliberately two-tier: hard-refu
 only what is likely to crash, and let validation arbitrate everything else.
 """
 
+from freecad.blend import geometry
+
 #: Below this fraction of the hard limit, nothing is reported at all.
 _WARN_FRACTION = 0.95
 
@@ -24,37 +26,55 @@ REFUSE = "refuse"
 WARN = "warn"
 
 
-def _shortest_adjacent_edge(shape, edge):
-    """Length of the shortest edge sharing a vertex with ``edge``.
+def _neighbour_bound(shape, edge, others):
+    """The tightest bound the edges meeting ``edge`` put on its radius.
 
-    This is the direction a fillet actually grows into, so it is the bound that
-    matters.
+    A fillet grows along each neighbour by about its radius, so a neighbour of
+    length L allows L, or L / 2 when a fillet is also coming from its far end.
+    ``others`` are the edges being filleted alongside; ``None`` means unknown,
+    so every far end is assumed to be filleted.
+
+    Three kinds of neighbour bound nothing and are skipped: a degenerate edge (a
+    cone's apex, a sphere's pole); one that carries on tangentially, the next
+    edge of a smooth chain, which the fillet runs along rather than into; and a
+    curved one, along which "how far the fillet reaches" has no simple answer.
+    Validation arbitrates those.
     """
-    vertex_points = [v.Point for v in edge.Vertexes]
-    shortest = None
+    bound = None
     for other in shape.Edges:
-        if other.isSame(edge):
+        if other.isSame(edge) or geometry.is_degenerate(other):
             continue
-        for vertex in other.Vertexes:
-            if any(vertex.Point.distanceToPoint(p) < 1e-7 for p in vertex_points):
-                length = other.Length
-                shortest = length if shortest is None else min(shortest, length)
-                break
-    return shortest
+        if not geometry.shares_vertex(edge, other):
+            continue
+        if other.Curve.TypeId != "Part::GeomLine":
+            continue
+        if geometry.tangent_at_shared_vertex(edge, other):
+            continue
+        far = [v for v in other.Vertexes
+               if not any(v.Point.distanceToPoint(w.Point) < 1e-7 for w in edge.Vertexes)]
+        shared_far = others is None or any(
+            not o.isSame(edge) and not o.isSame(other)
+            and any(f.Point.distanceToPoint(w.Point) < 1e-7 for f in far for w in o.Vertexes)
+            for o in others
+        )
+        limit = other.Length / 2.0 if shared_far else other.Length
+        bound = limit if bound is None else min(bound, limit)
+    return bound
 
 
-def max_radius(shape, edge):
+def max_radius(shape, edge, others=None):
     """The largest radius this edge can take before a crash becomes likely.
 
     This is the number a user actually needs when a fillet is refused, and the
-    one stock FreeCAD never tells them.
+    one stock FreeCAD never tells them. ``others`` are the edges filleted with
+    it; leave it out for the cautious answer.
     """
-    neighbour = _shortest_adjacent_edge(shape, edge)
-    if neighbour is None:
+    bound = _neighbour_bound(shape, edge, others)
+    if bound is None:
         # A closed, isolated edge - a circle on a cylinder, say. Fall back to the
         # edge's own extent, which for a closed edge is a meaningful scale.
         return edge.Length / 4.0
-    return neighbour / 2.0
+    return bound
 
 
 def check(shape, specs):
@@ -65,23 +85,26 @@ def check(shape, specs):
     """
     refusals = []
     warnings = []
+    others = [spec[0] for spec in specs]
 
-    for index, (edge, radius) in enumerate(specs):
-        if radius <= 0:
+    for index, spec in enumerate(specs):
+        edge = spec[0]
+        radius = geometry.largest(spec)
+        if geometry.smallest(spec) <= 0:
             refusals.append({
                 "edge": index, "radius": radius, "max": None,
                 "severity": REFUSE, "reason": "radius must be positive",
             })
             continue
 
-        limit = max_radius(shape, edge)
+        limit = max_radius(shape, edge, others)
 
         if radius > limit:
             refusals.append({
                 "edge": index, "radius": radius, "max": limit, "severity": REFUSE,
                 "reason": (
                     "radius %.3f exceeds the %.3f this edge can take, bounded by "
-                    "its shortest adjacent edge" % (radius, limit)
+                    "the edges it meets" % (radius, limit)
                 ),
             })
         elif radius > limit * _WARN_FRACTION:
@@ -103,16 +126,13 @@ def equal_radius_adjacencies(shape, specs):
     (#1701), so the solver has a strategy that defers these to a second pass.
     """
     pairs = []
-    for i, (edge_a, radius_a) in enumerate(specs):
-        points_a = [v.Point for v in edge_a.Vertexes]
+    for i, spec_a in enumerate(specs):
         for j in range(i + 1, len(specs)):
-            edge_b, radius_b = specs[j]
-            if abs(radius_a - radius_b) > 1e-9:
+            spec_b = specs[j]
+            if any(abs(a - b) > 1e-9
+                   for a, b in zip(geometry.radii(spec_a), geometry.radii(spec_b),
+                                   strict=True)):
                 continue
-            if any(
-                vb.Point.distanceToPoint(pa) < 1e-7
-                for vb in edge_b.Vertexes
-                for pa in points_a
-            ):
+            if geometry.shares_vertex(spec_a[0], spec_b[0]):
                 pairs.append((i, j))
     return pairs

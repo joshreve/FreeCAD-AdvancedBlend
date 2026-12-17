@@ -52,7 +52,7 @@ def test_near_limit_radius_warns_but_does_not_refuse():
     from freecad.blend import feasibility
 
     box = Part.makeBox(10, 10, 10)
-    refusals, warnings = feasibility.check(box, [(box.Edges[0], 4.99)])
+    refusals, warnings = feasibility.check(box, [(e, 4.99) for e in box.Edges])
 
     assert refusals == []
     assert warnings and warnings[0]["severity"] == feasibility.WARN
@@ -76,3 +76,48 @@ def test_equal_radius_adjacencies_are_detected():
     box = Part.makeBox(10, 10, 10)
     pairs = feasibility.equal_radius_adjacencies(box, [(e, 2.0) for e in box.Edges])
     assert pairs, "every box edge touches another at the same radius"
+
+
+def test_a_neighbour_free_at_its_far_end_allows_its_full_length():
+    """Top edges of a 5 mm slab take r=3: nothing comes up from the bottom."""
+    import Part
+
+    from freecad.blend import feasibility
+
+    slab = Part.makeBox(20, 20, 5)
+    top = [e for e in slab.Edges
+           if abs(e.BoundBox.ZMin - 5) < 1e-6 and abs(e.BoundBox.ZMax - 5) < 1e-6]
+    assert feasibility.max_radius(slab, top[0], top) == pytest.approx(5.0)
+    # Not knowing what else is filleted, it stays cautious.
+    assert feasibility.max_radius(slab, top[0]) == pytest.approx(2.5)
+    assert feasibility.check(slab, [(e, 3.0) for e in top])[0] == []
+
+
+def test_the_next_edge_of_a_smooth_chain_bounds_nothing():
+    """A rounded rectangle's arcs carry the top edges on; they are not grown into."""
+    import Part
+
+    from freecad.blend import feasibility, geometry
+
+    slab = Part.makeBox(20, 20, 5)
+    upright = [e for e in slab.Edges if abs(e.BoundBox.ZMax - e.BoundBox.ZMin - 5) < 1e-6]
+    rounded = slab.makeFillet(3.0, upright)
+    top = [e for e in rounded.Edges
+           if abs(e.BoundBox.ZMin - 5) < 1e-6 and abs(e.BoundBox.ZMax - 5) < 1e-6]
+    line = next(e for e in top if e.Curve.TypeId == "Part::GeomLine")
+    arcs = [e for e in top if e.Curve.TypeId == "Part::GeomCircle"
+            and geometry.shares_vertex(e, line)]
+
+    assert len(arcs) == 2
+    assert all(geometry.tangent_at_shared_vertex(line, arc) for arc in arcs)
+    assert feasibility.check(rounded, [(e, 2.4) for e in top])[0] == []
+
+
+def test_degenerate_neighbours_are_ignored():
+    """The apex of a cone is a zero-length edge, not a zero-radius limit."""
+    import Part
+
+    from freecad.blend import feasibility
+
+    cone = Part.makeCone(5, 0, 10)
+    assert feasibility.check(cone, [(e, 1.0) for e in cone.Edges])[0] == []

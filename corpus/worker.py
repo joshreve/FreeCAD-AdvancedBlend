@@ -4,7 +4,6 @@
 
 Prints one line, ``RESULT <json>``. ``run.py`` drives this.
 """
-import contextlib
 import os
 import sys
 
@@ -54,7 +53,9 @@ def ours(shape, specs):
 
 
 def main(name, mode):
-    import FreeCAD  # noqa: F401, I001  (before Part, and before json: it resets modules)
+    # FreeCAD first: its start-up resets modules imported before it.
+    import FreeCAD  # noqa: F401, I001
+    import contextlib
     import json
     from corpus import cases, oracle
 

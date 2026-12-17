@@ -12,13 +12,15 @@ there is no native type capable of expressing the recipe, so the trade is
 explicit rather than accidental - and the fallback still preserves geometry.
 """
 
+from freecad.blend import geometry
+
 NATIVE_STRATEGY = "all_at_once"
 
 
 def write(doc, base, specs, attempts, name="Blend"):
     """Store a solved blend. Returns the created object.
 
-    ``specs`` is the ``(edge, radius)`` list; ``attempts`` the solver's record.
+    ``specs`` is the ``(edge, radius)`` or ``(edge, r1, r2)`` list; ``attempts`` the solver's record.
     """
     strategy = attempts[-1].name if attempts else None
 
@@ -39,7 +41,7 @@ def _native_fillet(doc, base, specs, name):
     fillet = doc.addObject("Part::Fillet", name)
     fillet.Base = base
     fillet.Edges = [
-        (_edge_index(base, edge), radius, radius) for edge, radius in specs
+        (_edge_index(base, spec[0]),) + tuple(geometry.radii(spec)) for spec in specs
     ]
     doc.recompute()
     return fillet
@@ -61,11 +63,14 @@ def _recorded_blend(doc, base, specs, attempts, name):
 
     obj.addProperty("App::PropertyIntegerList", "BlendEdges", "Blend",
                     "Edge indices of the base shape")
-    obj.BlendEdges = [_edge_index(base, edge) for edge, _ in specs]
+    obj.BlendEdges = [_edge_index(base, spec[0]) for spec in specs]
 
     obj.addProperty("App::PropertyFloatList", "BlendRadii", "Blend",
-                    "Radius per edge")
-    obj.BlendRadii = [radius for _, radius in specs]
+                    "Radius per edge, at its start")
+    obj.BlendRadii = [geometry.radii(spec)[0] for spec in specs]
+    obj.addProperty("App::PropertyFloatList", "BlendEndRadii", "Blend",
+                    "Radius per edge, at its end")
+    obj.BlendEndRadii = [geometry.radii(spec)[1] for spec in specs]
 
     obj.addProperty("App::PropertyLink", "BlendBase", "Blend",
                     "Shape this blend was applied to")
