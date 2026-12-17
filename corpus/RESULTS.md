@@ -1,6 +1,6 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 30 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 29 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 

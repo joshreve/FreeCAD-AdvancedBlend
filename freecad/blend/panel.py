@@ -1,0 +1,371 @@
+"""The blend panel: edges, radii, and why a blend fails.
+
+``Model`` holds the rows and does the work, without Qt, so it is tested
+headless. ``TaskPanel`` is the thin Qt face over it, shown in FreeCAD's task
+view by the Blend command and when an AdvancedBlend is edited.
+"""
+from freecad.blend import feasibility, geometry
+
+
+class Row:
+    def __init__(self, name, edge, radius, end=None):
+        self.name = name
+        self.edge = edge
+        self.radius = radius
+        self.end = end  # None: constant
+
+    @property
+    def spec(self):
+        if self.end is None or abs(self.end - self.radius) < 1e-12:
+            return (self.edge, self.radius)
+        return (self.edge, self.radius, self.end)
+
+
+class Model:
+    """The edges being blended, on one base object."""
+
+    def __init__(self, base, names, radius=1.0):
+        self.base = base
+        self.rows = []
+        for name in names:
+            self.add(name, radius)
+
+    @property
+    def shape(self):
+        return self.base.Shape
+
+    def _edge(self, name):
+        return self.shape.Edges[int(name[4:]) - 1]
+
+    def _name(self, edge):
+        for index, candidate in enumerate(self.shape.Edges, start=1):
+            if candidate.isSame(edge):
+                return "Edge%d" % index
+        raise ValueError("edge does not belong to the base object")
+
+    def names(self):
+        return [row.name for row in self.rows]
+
+    def add(self, name, radius=None):
+        if name in self.names() or not name.startswith("Edge"):
+            return False
+        if radius is None:
+            radius = self.rows[-1].radius if self.rows else 1.0
+        self.rows.append(Row(name, self._edge(name), radius))
+        return True
+
+    def remove(self, name):
+        self.rows = [row for row in self.rows if row.name != name]
+
+    def set_all(self, radius):
+        for row in self.rows:
+            row.radius = radius
+            row.end = None
+
+    def add_chains(self):
+        """Extend every row to its whole tangent chain. Returns the names added."""
+        added = []
+        for row in list(self.rows):
+            for edge in geometry.tangent_chain(self.shape, row.edge):
+                name = self._name(edge)
+                if self.add(name, row.radius):
+                    self.rows[-1].end = row.end
+                    added.append(name)
+        return added
+
+    def specs(self):
+        return [row.spec for row in self.rows]
+
+    def limits(self):
+        """Pre-flight's largest radius for each row, edges taken together."""
+        others = [row.edge for row in self.rows]
+        return [feasibility.max_radius(self.shape, row.edge, others) for row in self.rows]
+
+    def check(self, mode=None):
+        """Solve as the blend would. Returns a :class:`Report`."""
+        from freecad.blend import isolation
+
+        mode = isolation.AUTO if mode is None else mode
+        if not self.rows:
+            return Report(None, [], [], "Pick at least one edge.")
+        result, attempts = isolation.choose(self.shape, self.specs(), mode)
+        return Report(result, attempts, self.names())
+
+
+class Report:
+    """What a check found, worded for the person looking at it."""
+
+    def __init__(self, result, attempts, names, message=None):
+        self.result = result
+        self.attempts = attempts
+        self.names = names
+        self._message = message
+
+    @property
+    def ok(self):
+        return self.result is not None
+
+    def offending(self):
+        """Names of the edges pre-flight refused, to highlight."""
+        if not self.attempts or self.attempts[0].name != "preflight":
+            return []
+        problems = self.attempts[0].verdict.metrics.get("problems", [])
+        return sorted({self.names[p["edge"]] for p in problems}, key=_number)
+
+    def text(self):
+        from freecad.blend import strategies
+
+        if self._message:
+            return self._message
+        if self.ok:
+            last = self.attempts[-1]
+            lines = ["Works: a valid solid, built with '%s'." % last.name]
+            if len(self.attempts) > 1:
+                lines.append("Before that:")
+                lines += ["  %s: %s" % (a.name, a.detail) for a in self.attempts[:-1]
+                          if a.detail != "not applicable"]
+            for warning in last.verdict.metrics.get("warnings", []):
+                lines.append("Close to the limit: " + warning["reason"])
+            return "\n".join(lines)
+        if self.offending():
+            lines = ["Too big for: " + ", ".join(self.offending())]
+            groups = {}
+            for problem in self.attempts[0].verdict.metrics.get("problems", []):
+                if problem.get("max"):
+                    key = "can take up to %.3f mm (asked %.3f)." % (
+                        problem["max"], problem["radius"])
+                else:
+                    key = problem["reason"]
+                groups.setdefault(key, []).append(self.names[problem["edge"]])
+            for key, names in groups.items():
+                names = sorted(names, key=_number)
+                who = names[0] if len(names) == 1 else (
+                    "All %d" % len(names) if len(names) == len(self.names)
+                    else ", ".join(names))
+                lines.append("  %s %s" % (who, key))
+            return "\n".join(lines)
+        return strategies.explain(self.attempts)
+
+
+def _number(name):
+    digits = "".join(c for c in name if c.isdigit())
+    return int(digits) if digits else 0
+
+
+class TaskPanel:
+    """Qt face of the model. Created only with the GUI up."""
+
+    COLUMNS = ("Edge", "Radius", "End radius", "Up to")
+
+    def __init__(self, model, blend=None):
+        from PySide import QtWidgets
+
+        self.model = model
+        self.blend = blend  # an AdvancedBlend being edited, or None
+        self.form = QtWidgets.QWidget()
+        self.form.setWindowTitle("Blend")
+        layout = QtWidgets.QVBoxLayout(self.form)
+
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel("Radius for all:"))
+        self.all = QtWidgets.QDoubleSpinBox()
+        self.all.setDecimals(3)
+        self.all.setRange(0.001, 10000)
+        self.all.setSuffix(" mm")
+        self.all.setValue(model.rows[0].radius if model.rows else 1.0)
+        self.all.valueChanged.connect(self._set_all)
+        row.addWidget(self.all)
+        layout.addLayout(row)
+
+        self.table = QtWidgets.QTableWidget(0, len(self.COLUMNS))
+        self.table.setObjectName("BlendEdges")
+        self.table.setHorizontalHeaderLabels(self.COLUMNS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.cellChanged.connect(self._edited)
+        self.table.itemSelectionChanged.connect(self._highlight_rows)
+        layout.addWidget(self.table)
+
+        buttons = QtWidgets.QHBoxLayout()
+        for label, slot, name in (
+            ("Add selected", self._add_selected, "BlendAddSelected"),
+            ("Whole smooth run", self._add_chains, "BlendAddChain"),
+            ("Remove", self._remove, "BlendRemove"),
+            ("Check", self.check, "BlendCheck"),
+        ):
+            button = QtWidgets.QPushButton(label)
+            button.setObjectName(name)
+            button.clicked.connect(slot)
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+
+        self.status = QtWidgets.QPlainTextEdit()
+        self.status.setObjectName("BlendStatus")
+        self.status.setReadOnly(True)
+        self.status.setMinimumHeight(120)
+        layout.addWidget(self.status)
+
+        self._filling = False
+        self._fill()
+        if blend is not None:
+            # Edges are picked on the base, so show it while editing.
+            self._swap_visibility(editing=True)
+            if blend.Diagnostics:
+                self.status.setPlainText(blend.Diagnostics)
+
+    def _swap_visibility(self, editing):
+        for obj, shown in ((self.model.base, editing), (self.blend, not editing)):
+            view = getattr(obj, "ViewObject", None)
+            if view is not None:
+                view.Visibility = shown
+
+    # --- table ---------------------------------------------------------------
+
+    def _fill(self):
+        from PySide import QtCore, QtWidgets
+
+        self._filling = True
+        limits = self.model.limits()
+        self.table.setRowCount(len(self.model.rows))
+        for i, (row, limit) in enumerate(zip(self.model.rows, limits, strict=True)):
+            cells = (row.name, "%.3f" % row.radius,
+                     "" if row.end is None else "%.3f" % row.end,
+                     "%.3f" % limit)
+            for column, text in enumerate(cells):
+                item = QtWidgets.QTableWidgetItem(text)
+                if column in (0, 3):
+                    item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEditable)
+                if column == 3 and max(row.radius, row.end or 0) > limit:
+                    item.setForeground(QtCore.Qt.red)
+                self.table.setItem(i, column, item)
+        self.table.resizeColumnsToContents()
+        self._filling = False
+
+    def _edited(self, i, column):
+        if self._filling or column not in (1, 2):
+            return
+        text = self.table.item(i, column).text().strip()
+        row = self.model.rows[i]
+        try:
+            value = float(text) if text else None
+        except ValueError:
+            value = None
+        if column == 1 and value is not None and value > 0:
+            row.radius = value
+        elif column == 2:
+            row.end = value if value is None or value > 0 else None
+        self._fill()
+
+    def _set_all(self, value):
+        self.model.set_all(value)
+        self._fill()
+
+    # --- buttons -------------------------------------------------------------
+
+    def _add_selected(self):
+        import FreeCADGui
+
+        for selection in FreeCADGui.Selection.getSelectionEx():
+            if selection.Object == self.model.base:
+                for name in selection.SubElementNames:
+                    self.model.add(name)
+        self._fill()
+
+    def _add_chains(self):
+        added = self.model.add_chains()
+        self._fill()
+        self.status.setPlainText(
+            "Added %s." % ", ".join(added) if added else "Nothing more joins smoothly.")
+
+    def _remove(self):
+        names = {self.model.rows[i.row()].name for i in self.table.selectedIndexes()}
+        for name in names:
+            self.model.remove(name)
+        self._fill()
+
+    def _highlight_rows(self):
+        names = [self.model.rows[i.row()].name for i in self.table.selectedIndexes()
+                 if i.row() < len(self.model.rows)]
+        self._select(sorted(set(names)))
+
+    def _select(self, names):
+        import FreeCADGui
+
+        FreeCADGui.Selection.clearSelection()
+        for name in names:
+            FreeCADGui.Selection.addSelection(self.model.base, name)
+
+    def check(self):
+        report = self.model.check()
+        self.status.setPlainText(report.text())
+        if report.offending():
+            self._select(report.offending())
+        return report
+
+    # --- task dialog ---------------------------------------------------------
+
+    def getStandardButtons(self):
+        from PySide import QtWidgets
+        return QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
+
+    def accept(self):
+
+        import FreeCAD
+
+        report = self.check()
+        if not report.ok:
+            return False  # keep the panel open, with the reason showing
+        doc = self.model.base.Document
+        doc.openTransaction("Blend edges")
+        if self.blend is None:
+            from freecad.blend import feature
+
+            native = FreeCAD.ParamGet(
+                "User parameter:BaseApp/Preferences/Mod/Blend").GetBool("PreferNative", True)
+            feature.write(doc, self.model.base, self.model.specs(), report.attempts,
+                          native=native)
+        else:
+            self.blend.Edges = (self.model.base, self.model.names())
+            self.blend.Radii = [row.radius for row in self.model.rows]
+            self.blend.EndRadii = [row.end if row.end is not None else row.radius
+                                   for row in self.model.rows]
+            doc.recompute()
+        doc.commitTransaction()
+        self._close()
+        return True
+
+    def reject(self):
+        self._close()
+        return True
+
+    def _close(self):
+        import FreeCADGui
+
+        FreeCADGui.Control.closeDialog()
+        if self.blend is not None:
+            self._swap_visibility(editing=False)
+            FreeCADGui.ActiveDocument.resetEdit()
+
+
+def open_for(base, names, radius):
+    import FreeCADGui
+
+    panel = TaskPanel(Model(base, names, radius))
+    FreeCADGui.Control.showDialog(panel)
+    return panel
+
+
+def edit(blend):
+    import FreeCADGui
+
+    base, names = blend.Edges
+    model = Model(base, [n for n in names if not n.startswith("?")])
+    ends = list(blend.EndRadii)
+    for i, row in enumerate(model.rows):
+        if i < len(blend.Radii):
+            row.radius = blend.Radii[i]
+        if i < len(ends) and abs(ends[i] - row.radius) > 1e-12:
+            row.end = ends[i]
+    panel = TaskPanel(model, blend)
+    FreeCADGui.Control.showDialog(panel)
+    return panel

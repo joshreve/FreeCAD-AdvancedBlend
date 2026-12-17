@@ -47,6 +47,10 @@ freecad/blend/
   feature.py      Writes results back. Prefers native Part::Fillet.
   geometry.py     Shared helpers: spec radii, tangency, locating edges after a
                   pass, wedge angle and area.
+  advanced.py     AdvancedBlend: FeaturePython that re-solves on recompute;
+                  edges by PropertyLinkSub plus fingerprints for split edges.
+  panel.py        The task panel: Qt-free Model + Report, thin TaskPanel.
+  viewproviders.py  AdvancedBlend's icon, tree child, double-click to edit.
   isolation.py    Crash isolation: solve in a worker process (_worker.py) over
                   BREP; a crash fails one strategy and a fresh worker goes on.
 corpus/           B0 benchmark. Built BEFORE the tool, on purpose.
@@ -164,7 +168,7 @@ surface-built path cannot serve the case acceptably.
 ## Tests
 
 `.venv-263/Scripts/python -m pytest tests -q` (26.3, primary) and
-`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **35 passing on both.**
+`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **48 passing on both.**
 `test_strategies.py::test_solver_never_returns_an_invalid_shape` sweeps the whole
 corpus and is the invariant that matters most.
 
@@ -185,8 +189,38 @@ pre-flight's limit, since a worker costs a second or two to start.
 - Test crashes use `faulthandler._sigsegv()`. On Windows `ctypes.string_at(0)`
   is caught as an `OSError` and the process lives.
 
+## AdvancedBlend and toponaming (measured on 26.3)
+
+| Upstream change | `PropertyLinkSub` / `Part::Fillet.EdgeLinks` | `Part::Fillet` | AdvancedBlend |
+|---|---|---|---|
+| Edge renumbered (Edge7 -> Edge10) | follows it | follows it | follows it |
+| Edge split in two by a cut | marks it missing: `?Edge7` | **errors, keeps showing the stale shape**; its index now names another edge | finds both pieces from its fingerprint, blends them, says so in `Diagnostics` |
+
+Fingerprint: five points along each edge (`Fingerprints`, hidden). A lost edge is
+re-found as the edges lying on a B-spline through them (`geometry.locate`). A
+recovered edge keeps its old fingerprint; its pieces need not touch.
+
+`execute()` tries last time's winning `Strategy` first, raises with
+`strategies.explain` on failure (so the object shows the error), and writes
+`Diagnostics` either way. It runs in-process: a worker per recompute would cost
+seconds.
+
+The Blend command opens the task panel (`panel.py`): radius for all, per-row
+radius and end radius (a taper), pre-flight's "Up to" (red when exceeded), Add
+selected, **Whole smooth run** (`geometry.tangent_chain`), Remove, Check. Check
+and OK run the solver (isolated when risky); a failure keeps the panel open and
+selects the offending edges. Result: native `Part::Fillet` when `all_at_once`
+won (preference `PreferNative`, default on), else an AdvancedBlend. Probed in the
+26.3 GUI (`blend_probe.FCMacro`): panel, too-big report and highlight, taper,
+undo entry, edit by double-click with base/blend visibility swapped and
+restored, smooth-run selection (8 edges), isolation from the GUI.
+
+**An isolated solve takes about 6 s from the GUI** (2-3 s headless): the
+worker's FreeCAD start-up. Auto mode only pays it near the limit.
+
 ## Next
 
-B1, remaining: the `AdvancedBlend`
-feature with toponaming-backed edge references, tangency-chain selection, linear
-variable radius in the UI, and the diagnostics panel.
+B1 is done except a GUI path for linear variable radius beyond the panel's end
+radius column, which is all it needs. B2: surface-built blends for what OCCT's
+fillet refuses (face-to-face, corner patches, multi-point radius, G2), gated by
+the same validator.

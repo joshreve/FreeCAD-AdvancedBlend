@@ -135,3 +135,22 @@ def wedge_area(radius, angle):
     """Cross-section a fillet of ``radius`` removes (or adds) in a wedge of ``angle``."""
     half = max(angle, math.radians(2.0)) / 2.0
     return radius * radius * (1.0 / math.tan(half) - (math.pi - 2 * half) / 2.0)
+
+
+def tangent_chain(shape, edge):
+    """Every edge of ``shape`` reached from ``edge`` across smooth joins.
+
+    What a user means by "this edge" on a rounded part: the whole run that
+    continues without a corner. Corners stop it; so do degenerate edges.
+    """
+    chain = [edge]
+    frontier = [edge]
+    while frontier:
+        current = frontier.pop()
+        for other in shape.Edges:
+            if is_degenerate(other) or any(other.isSame(seen) for seen in chain):
+                continue
+            if shares_vertex(current, other) and tangent_at_shared_vertex(current, other):
+                chain.append(other)
+                frontier.append(other)
+    return chain

@@ -6,10 +6,15 @@ succeeded with a plain all-at-once build, the result can be stored as a native,
 fully parametric fillet that needs no addon code to reopen.
 
 Only when a non-trivial strategy was required does the result need a custom
-object, and that carries the same cost the kids addon rejected: opened without
-this addon, a FeaturePython goes non-parametric. The difference is that here
-there is no native type capable of expressing the recipe, so the trade is
-explicit rather than accidental - and the fallback still preserves geometry.
+object, an ``AdvancedBlend`` (``advanced.py``), and that carries the same cost
+the kids addon rejected: opened without this addon, a FeaturePython goes
+non-parametric. The difference is that here there is no native type capable of
+expressing the recipe, so the trade is explicit rather than accidental - and
+the fallback still preserves geometry.
+
+Both follow renumbered edges through toponaming. When an upstream change
+*splits* an edge, ``Part::Fillet`` errors and keeps showing its old shape, while
+an AdvancedBlend finds the pieces and carries on.
 """
 
 from freecad.blend import geometry
@@ -17,7 +22,7 @@ from freecad.blend import geometry
 NATIVE_STRATEGY = "all_at_once"
 
 
-def write(doc, base, specs, attempts, name="Blend"):
+def write(doc, base, specs, attempts, name="Blend", native=True):
     """Store a solved blend. Returns the created object.
 
     ``specs`` is the ``(edge, radius)`` or ``(edge, r1, r2)`` list;
@@ -25,9 +30,18 @@ def write(doc, base, specs, attempts, name="Blend"):
     """
     strategy = attempts[-1].name if attempts else None
 
-    if strategy == NATIVE_STRATEGY:
-        return _native_fillet(doc, base, specs, name)
-    return _recorded_blend(doc, base, specs, attempts, name)
+    if native and strategy == NATIVE_STRATEGY:
+        obj = _native_fillet(doc, base, specs, name)
+    else:
+        obj = _recorded_blend(doc, base, specs, attempts, name)
+    _hide(base)
+    return obj
+
+
+def _hide(base):
+    view = getattr(base, "ViewObject", None)
+    if view is not None:
+        view.Visibility = False
 
 
 def _edge_index(base, edge):
@@ -49,33 +63,11 @@ def _native_fillet(doc, base, specs, name):
 
 
 def _recorded_blend(doc, base, specs, attempts, name):
-    """Fallback: a plain shape feature plus the recipe that produced it.
+    """Fallback: an AdvancedBlend, which re-solves with the same strategy search.
 
-    ``Part::Feature`` is a native type, so the geometry survives anywhere. The
-    recipe rides along as dynamic properties, which is what lets this addon
-    rebuild it parametrically when it *is* installed.
+    Opened without this addon it is a plain ``Part::FeaturePython`` whose shape
+    is stored in the file, so the geometry survives anywhere.
     """
-    obj = doc.addObject("Part::Feature", name)
-    obj.Shape = attempts[-1].shape
+    from freecad.blend import advanced
 
-    obj.addProperty("App::PropertyString", "BlendStrategy", "Blend",
-                    "Strategy that produced this result")
-    obj.BlendStrategy = attempts[-1].name
-
-    obj.addProperty("App::PropertyIntegerList", "BlendEdges", "Blend",
-                    "Edge indices of the base shape")
-    obj.BlendEdges = [_edge_index(base, spec[0]) for spec in specs]
-
-    obj.addProperty("App::PropertyFloatList", "BlendRadii", "Blend",
-                    "Radius per edge, at its start")
-    obj.BlendRadii = [geometry.radii(spec)[0] for spec in specs]
-    obj.addProperty("App::PropertyFloatList", "BlendEndRadii", "Blend",
-                    "Radius per edge, at its end")
-    obj.BlendEndRadii = [geometry.radii(spec)[1] for spec in specs]
-
-    obj.addProperty("App::PropertyLink", "BlendBase", "Blend",
-                    "Shape this blend was applied to")
-    obj.BlendBase = base
-
-    doc.recompute()
-    return obj
+    return advanced.create(doc, base, specs, attempts, name)
