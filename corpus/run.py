@@ -72,11 +72,25 @@ def _judge_treatment(name, result):
 
     case = cases.CASES[cases.names().index(name)]
     outcome = result["outcome"]
+    offered = result.get("suggestions") or []
+    if any(s["faults"] for s in offered):
+        return "SUGGESTED-INVALID (%s)" % ", ".join(s["recipe"] for s in offered if s["faults"])
+    if offered and not outcome.startswith("valid"):
+        good = sorted({s["recipe"] for s in offered if s["recipe"] in case.accepts})
+        if good:
+            return "suggested (%s)" % ", ".join(good)
+        return "%s; offered %s" % (outcome, ", ".join(sorted({s["recipe"] for s in offered})))
     if not case.overflow or not outcome.startswith("valid"):
         return outcome
     treatment = result.get("treatment") or ""
+    if not treatment:
+        # Built as asked by an ordinary strategy: right wherever an exact
+        # answer is (the blend asked for, as if modelled before the feature).
+        if any(t in case.accepts for t in ("R1", "R2", "R3")):
+            return outcome
+        return "WRONG-TREATMENT (as asked)"
     if treatment not in case.accepts:
-        return "WRONG-TREATMENT (%s)" % (treatment or "as asked")
+        return "WRONG-TREATMENT (%s)" % treatment
     return outcome
 
 
@@ -119,6 +133,7 @@ def summary(rows):
         "overflow offered a suggestion": count(lambda s, o: o.startswith("suggest"), overflow),
         "wrong treatment": count(lambda s, o: o.startswith("WRONG-TREATMENT")),
         "returned invalid": count(lambda s, o: o == "RETURNED-INVALID"),
+        "suggested invalid": count(lambda s, o: o.startswith("SUGGESTED-INVALID")),
         "crashed": count(lambda s, o: o in (CRASH, TIMED_OUT)),
         "worker errors": count(lambda s, o: ERROR in (s, o)),
     }
@@ -128,7 +143,7 @@ def table(rows):
     width = max(len(r[0]) for r in rows)
     lines = [
         "%-*s  %-18s  %s" % (width, "case", "stock FreeCAD", "freecad-blend"),
-        "%-*s  %-18s  %s" % (width, "-" * width, "-" * 18, "-" * 30),
+        "%-*s  %-18s  %s" % (width, "-" * width, "-" * 18, "-" * 34),
     ]
     for name, stock, ours in rows:
         lines.append("%-*s  %-18s  %s" % (width, name, stock["outcome"], ours["outcome"]))
@@ -183,7 +198,8 @@ def main(argv):
 
     if "--write" in argv:
         write(rows, totals, seconds)
-    failed = totals["returned invalid"] or totals["worker errors"] or totals["wrong treatment"]
+    failed = (totals["returned invalid"] or totals["worker errors"] or totals["wrong treatment"]
+              or totals["suggested invalid"])
     return 1 if failed else 0
 
 

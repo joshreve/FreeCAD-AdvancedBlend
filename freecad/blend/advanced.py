@@ -20,8 +20,13 @@ SECTIONS = ["Circular", "Smooth (G2)"]
 SAMPLES = 5
 
 
-def create(doc, base, specs, attempts=None, name="Blend"):
-    """Add an AdvancedBlend over ``base`` for ``specs``. Returns the object."""
+def create(doc, base, specs, attempts=None, name="Blend", accept=""):
+    """Add an AdvancedBlend over ``base`` for ``specs``. Returns the object.
+
+    Opened without this addon it is a plain ``Part::FeaturePython`` whose shape
+    is stored in the file, so the geometry survives anywhere. ``accept`` is an
+    approximate bridge the person chose (see ``bridge.accepted``).
+    """
     obj = doc.addObject("Part::FeaturePython", name)
     AdvancedBlend(obj)
     obj.Edges = (base, [_edge_name(base.Shape, spec[0]) for spec in specs])
@@ -32,6 +37,7 @@ def create(doc, base, specs, attempts=None, name="Blend"):
         obj.Section = SECTIONS[1]
     if attempts:
         obj.Strategy = attempts[-1].name
+    obj.Accept = accept
     _attach_view(obj)
     doc.recompute()
     return obj
@@ -87,6 +93,19 @@ class AdvancedBlend:
         add("App::PropertyString", "Diagnostics", "What happened on the last recompute", 1)
         add("App::PropertyVectorList", "Fingerprints",
             "Points along each edge, to find it again if an upstream change splits it", 2)
+        if "Accept" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyString", "Accept", "Bridge",
+                            "An approximate bridge the person accepted in the panel "
+                            "(full-round, sliver, partial), rebuilt on every recompute; "
+                            "empty builds the blend as asked")
+        if "BridgeShape" not in obj.PropertiesList:
+            obj.addProperty("Part::PropertyPartShape", "BridgeShape", "Bridge",
+                            "What the last bridge added or removed, for a preview")
+            obj.setEditorMode("BridgeShape", 2)
+        if "BridgeNote" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyString", "BridgeNote", "Bridge",
+                            "How the last result was bridged, if it was")
+            obj.setEditorMode("BridgeNote", 1)
 
     def onDocumentRestored(self, obj):
         self._ensure_properties(obj)
@@ -98,25 +117,61 @@ class AdvancedBlend:
         return None
 
     def execute(self, obj):
-        from freecad.blend import strategies
+        from freecad.blend import bridge, strategies
 
         base, names = _link(obj)
         shape = base.Shape
         edges, notes, recovered = resolve(shape, names, obj.Fingerprints)
         specs = _specs(obj, edges)
 
+        if getattr(obj, "Accept", ""):
+            self._accepted(obj, shape, specs, names, edges, recovered, notes)
+            return
+
         result, attempts = strategies.solve(shape, specs, strategies=_order(obj.Strategy))
         if result is None:
             obj.Diagnostics = "\n".join(notes + [strategies.explain(attempts)])
             raise RuntimeError(strategies.explain(attempts))
 
-        warnings = attempts[-1].verdict.metrics.get("warnings", [])
+        winner = attempts[-1]
+        warnings = winner.verdict.metrics.get("warnings", [])
         obj.Shape = result
-        obj.Strategy = attempts[-1].name
+        obj.Strategy = winner.name
         obj.Fingerprints = _fingerprints(obj.Fingerprints, names, edges, recovered)
+        strategy = getattr(bridge, winner.name, None)
+        if strategy is not None and strategies.is_bridge(strategy):
+            obj.BridgeShape = bridge.bridge_shape(result, shape)
+            obj.BridgeNote = "%s: %s" % (strategy.recipe, strategy.label)
+        else:
+            obj.BridgeShape = _empty()
+            obj.BridgeNote = ""
         obj.Diagnostics = "\n".join(
             notes + [w["reason"] for w in warnings]
-            + ["Built with '%s' after %d attempt(s)." % (attempts[-1].name, len(attempts))])
+            + ([obj.BridgeNote[0].upper() + obj.BridgeNote[1:] + "."] if obj.BridgeNote else [])
+            + ["Built with '%s' after %d attempt(s)." % (winner.name, len(attempts))])
+
+    @staticmethod
+    def _accepted(obj, shape, specs, names, edges, recovered, notes):
+        from freecad.blend import bridge
+
+        suggestion = bridge.accepted(shape, specs, obj.Accept)
+        if suggestion is None:
+            reason = ("The accepted bridge (%s) no longer builds a valid result on this "
+                      "part. Clear Accept to blend as asked." % obj.Accept)
+            obj.Diagnostics = "\n".join(notes + [reason])
+            raise RuntimeError(reason)
+        obj.Shape = suggestion.shape
+        obj.Strategy = ""
+        obj.Fingerprints = _fingerprints(obj.Fingerprints, names, edges, recovered)
+        obj.BridgeShape = bridge.bridge_shape(suggestion.shape, shape)
+        obj.BridgeNote = "%s (accepted): %s" % (suggestion.recipe, suggestion.text)
+        obj.Diagnostics = "\n".join(notes + [obj.BridgeNote])
+
+
+def _empty():
+    import Part
+
+    return Part.Shape()
 
 
 def _link(obj):

@@ -111,19 +111,24 @@ def solve(shape, specs, strategies=None, preflight=True, timeout=TIMEOUT, extra_
 
     strategies = solver.ORDER if strategies is None else strategies
     warnings = []
+    attempts = []
     if preflight:
         refusals, warnings = feasibility.check(shape, specs)
         if refusals:
+            # As in strategies.solve: OCCT is not asked, the bridges may be.
             verdict = validation.Verdict(
                 False, [r["reason"] for r in refusals], {"problems": refusals})
-            return None, [solver.Attempt("preflight", verdict=verdict)]
+            attempts.append(solver.Attempt("preflight", verdict=verdict))
+            strategies = [s for s in strategies if solver.is_bridge(s)]
+            warnings = []
+            if not strategies:
+                return None, attempts
 
     indices = [_index(shape, spec[0]) for spec in specs]
     radii = [list(geometry.radii(spec)) for spec in specs]
     laws = [[spec[1].points, spec[1].section] if geometry.is_law(spec) else None
             for spec in specs]
     remaining = [_strategy_name(s) for s in strategies]
-    attempts = []
 
     with tempfile.TemporaryDirectory(prefix="blend-") as folder:
         source = os.path.join(folder, "source.brep")

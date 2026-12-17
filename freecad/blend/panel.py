@@ -38,6 +38,7 @@ class Model:
     def __init__(self, base, names, radius=1.0):
         self.base = base
         self.section = geometry.CIRCULAR
+        self.accepted = ""  # an approximate bridge chosen from the suggestions
         self.rows = []
         for name in names:
             self.add(name, radius)
@@ -116,26 +117,62 @@ class Model:
         return diagnosis.summary(found, self.names())
 
     def check(self, mode=None):
-        """Solve as the blend would. Returns a :class:`Report`."""
-        from freecad.blend import isolation
+        """Solve as the blend would. Returns a :class:`Report`.
+
+        When nothing exact can be built, the report carries the bridges'
+        suggestions (``bridge.suggest``), for the person to choose from.
+        """
+        from freecad.blend import bridge, isolation, strategies, validate
 
         mode = isolation.AUTO if mode is None else mode
         if not self.rows:
             return Report(None, [], [], "Pick at least one edge.")
+        if self.accepted:
+            chosen = bridge.accepted(self.shape, self.specs(), self.accepted)
+            if chosen is None:
+                return Report(None, [], self.names(),
+                              "The accepted bridge (%s) no longer builds on this part."
+                              % self.accepted)
+            verdict = validate.validate(chosen.shape, source=self.shape)
+            attempt = strategies.Attempt("accepted " + chosen.key, chosen.shape, verdict)
+            return Report(chosen.shape, [attempt], self.names(), accepted=chosen)
         result, attempts = isolation.choose(self.shape, self.specs(), mode)
-        why = [] if result is not None else self.diagnose(failed=True)
-        return Report(result, attempts, self.names(), why=why)
+        if result is not None:
+            return Report(result, attempts, self.names())
+        why = self.diagnose(failed=True)
+        offered = bridge.suggest(self.shape, self.specs(), names=self.names())
+        return Report(result, attempts, self.names(), why=why, suggestions=offered)
+
+    def apply(self, suggestion):
+        """Take a suggestion: new radii for R5, a stored bridge for the rest."""
+        if suggestion.key == "fit":
+            for row, spec in zip(self.rows, suggestion.specs, strict=True):
+                if geometry.is_law(spec):
+                    row.law = list(spec[1].points)
+                else:
+                    row.law = None
+                    row.radius = spec[1]
+                    row.end = spec[2] if len(spec) > 2 else None
+            self.accepted = ""
+        else:
+            self.accepted = suggestion.key
+
+    def as_asked(self):
+        self.accepted = ""
 
 
 class Report:
     """What a check found, worded for the person looking at it."""
 
-    def __init__(self, result, attempts, names, message=None, why=()):
+    def __init__(self, result, attempts, names, message=None, why=(), suggestions=(),
+                 accepted=None):
         self.result = result
         self.attempts = attempts
         self.names = names
         self._message = message
         self.why = list(why)
+        self.suggestions = list(suggestions)
+        self.accepted = accepted
 
     @property
     def ok(self):
@@ -149,9 +186,17 @@ class Report:
         return sorted({self.names[p["edge"]] for p in problems}, key=_number)
 
     def text(self):
+        if self.accepted is not None:
+            return ("Works, with a bridge you accepted (%s):\n  %s\n"
+                    "'Blend as asked' goes back to the radii in the table."
+                    % (self.accepted.recipe, self.accepted.text))
         text = self._text()
         if self.why and not self.ok:
             text += "\nWhy:\n" + "\n".join("  " + line for line in self.why)
+        if self.suggestions and not self.ok:
+            text += "\nInstead, you could (pick one below, Preview, then Apply):\n"
+            text += "\n".join("  %d. %s" % (i + 1, s.text)
+                              for i, s in enumerate(self.suggestions))
         return text
 
     def _text(self):
@@ -259,6 +304,31 @@ class TaskPanel:
         self.status.setReadOnly(True)
         self.status.setMinimumHeight(120)
         layout.addWidget(self.status)
+
+        # Approximate bridges, offered when nothing exact builds.
+        self.offers = QtWidgets.QGroupBox("Suggestions")
+        self.offers.setObjectName("BlendOffers")
+        offers = QtWidgets.QVBoxLayout(self.offers)
+        self.suggestions = QtWidgets.QListWidget()
+        self.suggestions.setObjectName("BlendSuggestions")
+        self.suggestions.setWordWrap(True)
+        self.suggestions.currentRowChanged.connect(self._preview)
+        offers.addWidget(self.suggestions)
+        buttons = QtWidgets.QHBoxLayout()
+        for label, slot, name in (
+            ("Preview", lambda: self._preview(self.suggestions.currentRow()), "BlendPreview"),
+            ("Apply", self._apply, "BlendApply"),
+            ("Blend as asked", self._as_asked, "BlendAsAsked"),
+        ):
+            button = QtWidgets.QPushButton(label)
+            button.setObjectName(name)
+            button.clicked.connect(slot)
+            buttons.addWidget(button)
+        offers.addLayout(buttons)
+        layout.addWidget(self.offers)
+        self.offers.setVisible(bool(model.accepted))
+        self._offered = []
+        self._ghost = None
 
         self._filling = False
         self._fill()
@@ -368,7 +438,48 @@ class TaskPanel:
         self.status.setPlainText(report.text())
         if report.offending():
             self._select(report.offending())
+        self._offer(report.suggestions)
         return report
+
+    # --- suggestions ---------------------------------------------------------
+
+    def _offer(self, suggestions):
+        self._clear_ghost()
+        self._offered = list(suggestions)
+        self.suggestions.clear()
+        for suggestion in self._offered:
+            self.suggestions.addItem("%s  %s" % (suggestion.recipe, suggestion.text))
+        self.offers.setVisible(bool(self._offered) or bool(self.model.accepted))
+
+    def _preview(self, index):
+        """Ghost what the suggestion changes over the part, in the 3D view only."""
+        from freecad.blend import bridge
+
+        self._clear_ghost()
+        if not 0 <= index < len(self._offered):
+            return
+        changed = bridge.bridge_shape(self._offered[index].shape, self.model.shape)
+        if not changed.isNull():
+            self._ghost = _ghost(changed)
+
+    def _clear_ghost(self):
+        if self._ghost is not None:
+            _unghost(self._ghost)
+            self._ghost = None
+
+    def _apply(self):
+        index = self.suggestions.currentRow()
+        if not 0 <= index < len(self._offered):
+            self.status.setPlainText("Pick a suggestion first.")
+            return
+        self.model.apply(self._offered[index])
+        self._fill()
+        self.check()
+
+    def _as_asked(self):
+        self.model.as_asked()
+        self._fill()
+        self.check()
 
     # --- task dialog ---------------------------------------------------------
 
@@ -391,7 +502,7 @@ class TaskPanel:
             native = FreeCAD.ParamGet(
                 "User parameter:BaseApp/Preferences/Mod/Blend").GetBool("PreferNative", True)
             feature.write(doc, self.model.base, self.model.specs(), report.attempts,
-                          native=native)
+                          native=native, accept=self.model.accepted)
         else:
             self.blend.Edges = (self.model.base, self.model.names())
             self.blend.Radii = [row.radius for row in self.model.rows]
@@ -401,6 +512,7 @@ class TaskPanel:
                                for row in self.model.rows]
             self.blend.Section = "Smooth (G2)" if self.model.section == geometry.G2 \
                 else "Circular"
+            self.blend.Accept = self.model.accepted
             doc.recompute()
         doc.commitTransaction()
         self._close()
@@ -413,10 +525,43 @@ class TaskPanel:
     def _close(self):
         import FreeCADGui
 
+        self._clear_ghost()
         FreeCADGui.Control.closeDialog()
         if self.blend is not None:
             self._swap_visibility(editing=False)
             FreeCADGui.ActiveDocument.resetEdit()
+
+
+def _ghost(shape):
+    """Draw ``shape`` translucent in the active 3D view. Returns a handle."""
+    try:
+        import FreeCADGui
+        from pivy import coin
+
+        view = FreeCADGui.ActiveDocument.ActiveView
+        reader = coin.SoInput()
+        reader.setBuffer(shape.writeInventor())
+        node = coin.SoDB.readAll(reader)
+        if node is None:
+            return None
+        group = coin.SoSeparator()
+        material = coin.SoMaterial()
+        material.diffuseColor = (0.2, 0.8, 0.4)
+        material.transparency = 0.45
+        group.addChild(material)
+        group.addChild(node)
+        view.getSceneGraph().addChild(group)
+        return view, group
+    except Exception:
+        return None
+
+
+def _unghost(handle):
+    try:
+        view, group = handle
+        view.getSceneGraph().removeChild(group)
+    except Exception:
+        pass
 
 
 def open_for(base, names, radius):
@@ -443,6 +588,7 @@ def edit(blend):
             row.end = ends[i]
         law = geometry.Law.parse(laws[i]) if i < len(laws) else None
         row.law = law.points if law else None
+    model.accepted = getattr(blend, "Accept", "")
     panel = TaskPanel(model, blend)
     FreeCADGui.Control.showDialog(panel)
     return panel

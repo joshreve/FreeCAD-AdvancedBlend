@@ -14,7 +14,7 @@ Two rules are non-negotiable, both learned from upstream crash reports:
 * **Never trust the success flag.** Every candidate goes through ``validate``.
 """
 
-from freecad.blend import feasibility, geometry, surface
+from freecad.blend import bridge, feasibility, geometry, surface
 from freecad.blend import validate as validation
 
 
@@ -186,8 +186,8 @@ def smallest_first(shape, specs):
     return in_passes(shape, [[spec] for spec in ordered])
 
 
-#: Tried in this order. Cheapest and most likely first.
-ORDER = (
+#: The ways to build the blend as asked. Cheapest and most likely first.
+PLAIN = (
     all_at_once,
     by_tangency_chain,
     largest_first,
@@ -196,6 +196,14 @@ ORDER = (
     smallest_first,
     surface.surface_built,
 )
+
+#: Then the bridges, which build intermediate geometry so a blend that does
+#: not fit as asked can be built exactly (see ``bridge``).
+ORDER = PLAIN + bridge.EXACT
+
+
+def is_bridge(strategy):
+    return getattr(strategy, "bridge", False)
 
 
 def applicable(strategy, specs):
@@ -217,10 +225,14 @@ def solve(shape, specs, strategies=ORDER, preflight=True):
     if preflight:
         refusals, warnings = feasibility.check(shape, specs)
         if refusals:
+            # Too big to try as asked: OCCT is not asked (that is where the
+            # crashes are), but the bridges, which change the problem, may be.
             verdict = validation.Verdict(
                 False, [r["reason"] for r in refusals], {"problems": refusals}
             )
-            return None, [Attempt("preflight", verdict=verdict)]
+            attempts.append(Attempt("preflight", verdict=verdict))
+            strategies = [s for s in strategies if is_bridge(s)]
+            warnings = []
 
     for strategy in strategies:
         if not applicable(strategy, specs):
@@ -252,8 +264,13 @@ def explain(attempts):
         return "no strategies were tried"
 
     head = attempts[0]
+    tried = [a for a in attempts[1:] if a.detail != "not applicable"]
     if head.name == "preflight":
-        return "Refused before building: " + "; ".join(head.verdict.reasons)
+        text = "Refused before building: " + "; ".join(head.verdict.reasons)
+        if tried:
+            text += "\nThen tried %d bridge%s:\n" % (len(tried), "s" * (len(tried) > 1))
+            text += "\n".join("  - %s: %s" % (a.name, a.detail) for a in tried)
+        return text
 
     tried = [a for a in attempts if a.detail != "not applicable"] or attempts
     lines = ["Tried %d strategies, none produced a valid solid:" % len(tried)]

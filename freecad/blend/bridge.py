@@ -1,0 +1,741 @@
+"""Bridges: making a blend that does not fit as asked, fit.
+
+When the faces round an edge cannot hold the blend asked for (``diagnosis``
+says why), the solver no longer just refuses. It builds intermediate geometry
+that makes the blend possible, the way the person would by remodelling:
+
+======  =====================================================  =============
+recipe  what it does                                           result
+======  =====================================================  =============
+R1      suppress the hole or boss in the way, blend, restore   exact
+R2      blend against the extended faces, trimming what is in   exact blend,
+        the way (the surface builder, past pre-flight)          changed
+                                                                neighbour
+R3      cliff: ride over the face's far edge instead of         exact radius
+        rolling off it
+R4      full round: one blend across a narrow face             approximate
+R5      fit the radius to the room there is, along the edge    approximate
+======  =====================================================  =============
+
+The exact ones are strategies like any other (``bridge_r1`` ... ``bridge_r3``),
+tried after the ordinary ones, so they get the same validation, crash
+isolation and "try last time's strategy first". Each also checks that nothing
+changed outside the blend's zone before it returns.
+
+The approximate ones change what was asked, so they are never built without
+the person's say: ``suggest`` returns them, validated, for the panel to offer.
+"""
+import math
+from dataclasses import dataclass, field
+
+from freecad.blend import diagnosis, geometry, surface
+
+#: A suggested radius stays this far inside the room measured.
+FIT_MARGIN = 0.97
+
+#: How far, in radii, a blend may change the part from its edge. A right
+#: angled rolling ball reaches r * sqrt(2); a cliff or full round a little more.
+ZONE = 2.2
+
+
+class Unchanged(Exception):
+    """A bridge changed the part outside the blend's zone."""
+
+
+# --- The zone check ------------------------------------------------------------
+
+def changed_outside(result, source, specs, zone=ZONE):
+    """How far from the requested edges the result differs from the source.
+
+    Returns ``(distance, limit)``: the farthest point of the difference from
+    any requested edge, and how far a blend of these radii may reach. Anything
+    a restore cut wrongly, or an extension ran into, shows up here.
+    """
+    import Part
+
+    reach = max(geometry.largest(spec) for spec in specs) * zone + 1e-6
+    edges = Part.makeCompound([spec[0] for spec in specs])
+    farthest = 0.0
+    for piece in (result.cut(source), source.cut(result)):
+        for solid in piece.Solids:
+            if solid.Volume < 1e-9:
+                continue
+            points = [v.Point for v in solid.Vertexes]
+            for edge in solid.Edges:
+                points += edge.discretize(Number=5)
+            for point in points:
+                farthest = max(farthest, Part.Vertex(point).distToShape(edges)[0])
+    return farthest, reach
+
+
+def _guard(result, source, specs, zone=ZONE):
+    distance, limit = changed_outside(result, source, specs, zone)
+    if distance > limit:
+        raise Unchanged("the bridge changed the part %.3g from the edges, outside the "
+                        "blend's reach of %.3g" % (distance, limit))
+    return result
+
+
+# --- R1: suppress, blend, restore ---------------------------------------------
+
+def _features(shape, found):
+    """Face sets to suppress: each hole or boss in the way, each sliver."""
+    sets = []
+    for item in found:
+        if item.kind == diagnosis.OBSTACLE and item.blocker is not None:
+            faces = diagnosis.feature_faces(shape, item.face, item.blocker)
+            if faces and not any(_same_set(faces, s) for s in sets):
+                sets.append(faces)
+    return sets
+
+
+def _same_set(a, b):
+    return len(a) == len(b) and all(any(x.isSame(y) for y in b) for x in a)
+
+
+def _suppress(shape, faces):
+    """``shape`` without the feature, and the volumes that took: (S', added, removed)."""
+    suppressed = shape.defeaturing(faces)
+    if suppressed.isNull() or not suppressed.isValid() or len(suppressed.Solids) != 1:
+        raise RuntimeError("the feature could not be suppressed")
+    return suppressed, suppressed.cut(shape), shape.cut(suppressed)
+
+
+def _located(shape, specs, extended=True):
+    found, lost = [], []
+    for spec in specs:
+        pieces = geometry.locate(shape, spec[0], extended=extended)
+        if pieces:
+            found += [(piece,) + tuple(spec[1:]) for piece in pieces]
+        else:
+            lost.append(spec)
+    return found, lost
+
+
+def _inner_solve(shape, specs):
+    from freecad.blend import strategies
+
+    result, attempts = strategies.solve(shape, specs, strategies=strategies.PLAIN)
+    if result is None:
+        raise RuntimeError(strategies.explain(attempts))
+    return result
+
+
+def suppressed_blend(shape, specs, found=None):
+    """R1's work, returning ``(result, lost)``: the specs it could not restore.
+
+    ``lost`` are blends on the feature itself (a hole's rim): gone while the
+    feature is suppressed, then tried again on the restored part. Those that
+    still fail come back in ``lost``.
+    """
+    found = found if found is not None else diagnosis.diagnose(shape, specs, failed=True)
+    sets = _features(shape, found)
+    if not sets:
+        return None, []
+    faces = [f for s in sets for f in s]
+    suppressed, added, removed = _suppress(shape, faces)
+    moved, lost = _located(suppressed, specs)
+    if not moved:
+        raise RuntimeError("no requested edge is left once the feature is suppressed")
+    result = _inner_solve(suppressed, moved)
+    if added.Volume > 1e-9:
+        result = result.cut(added)
+    if removed.Volume > 1e-9:
+        result = result.fuse(removed)
+    result = result.removeSplitter()
+    still = []
+    if lost:
+        again, missing = _located(result, lost)
+        still += missing
+        if again:
+            try:
+                result = _inner_solve(result, again)
+            except RuntimeError:
+                still += lost
+    return result, still
+
+
+def bridge_r1(shape, specs):
+    """Suppress the hole or boss in the way, blend, and put it back.
+
+    As if the blend had been modelled before the feature: the restored hole
+    cuts through the blend, a restored boss stands on it.
+    """
+    found = diagnosis.diagnose(shape, specs, failed=True)
+    if not any(d.kind == diagnosis.OBSTACLE for d in found):
+        return None
+    result, lost = suppressed_blend(shape, specs, found)
+    if result is None:
+        return None
+    if lost:
+        raise RuntimeError("%d blend%s on the suppressed feature itself could not be "
+                           "rebuilt once it was restored" % (len(lost), "s" * (len(lost) > 1)))
+    return _guard(result, shape, specs)
+
+
+bridge_r1.bridge = True
+bridge_r1.recipe = "R1"
+bridge_r1.label = "suppressed the feature in the way, blended, and restored it"
+
+
+# --- R2: blend against the extended faces --------------------------------------
+
+def bridge_r2(shape, specs):
+    """The surface builder, run where pre-flight refused.
+
+    Its wedge is built on the support *planes*, so it does not care where the
+    faces end: whatever is in the way is trimmed by the blend. Exact for the
+    blend; the neighbour changes, which the report says.
+    """
+    found = diagnosis.diagnose(shape, specs, failed=True)
+    # Only past an obstacle: the blend then trims a hole's or boss's wall.
+    # Past a cliff it would cut away (or, concave, stand proud of) whatever
+    # lies beyond the face's end, which is R3's case.
+    if not any(d.kind == diagnosis.OBSTACLE for d in found):
+        return None
+    if any(d.kind and d.kind not in (diagnosis.OBSTACLE, diagnosis.OCCT) for d in found):
+        return None
+    if surface.applicable(shape, specs) is not None:
+        return None
+    if not _fits_without_features(shape, specs, found):
+        return None
+    return _guard(surface.surface_built(shape, specs), shape, specs)
+
+
+def _fits_without_features(shape, specs, found):
+    """Would the blend fit if the holes and bosses in its way were not there?
+
+    Trimming an obstacle is right; a blend too big for the faces themselves
+    is not made right by it.
+    """
+    sets = _features(shape, found)
+    if not sets:
+        return False
+    try:
+        suppressed, _added, _removed = _suppress(shape, [f for s in sets for f in s])
+    except Exception:
+        return False
+    moved, lost = _located(suppressed, specs, extended=False)
+    if lost or not moved:
+        return False
+    return all(d.fits_as_asked for d in diagnosis.diagnose(suppressed, moved))
+
+
+bridge_r2.bridge = True
+bridge_r2.recipe = "R2"
+bridge_r2.label = "blended against the extended faces, trimming what was in the way"
+bridge_r2.builds_laws = True
+
+
+def _concave(shape, edge):
+    faces = geometry.adjacent_faces(shape, edge)
+    middle = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)
+    normals = [surface._normal(face, middle) for face in faces]
+    return not surface._is_convex(shape, middle, normals)
+
+
+# --- R3: cliff ----------------------------------------------------------------
+
+def _in_face(normals, convex):
+    """Unit directions in each face, away from the edge, from the two normals."""
+    sign = -1.0 if convex else 1.0
+    n1, n2 = normals
+    u1 = (n2 - n1 * n1.dot(n2)) * sign
+    u2 = (n1 - n2 * n2.dot(n1)) * sign
+    u1.normalize()
+    u2.normalize()
+    return u1, u2
+
+
+def cliff_reach(radius, width, angle):
+    """How far along the tangent face a cliff blend touches it (s, above)."""
+    root = 2 * radius * width * math.sin(angle) - (width * math.sin(angle)) ** 2
+    if root < 0:
+        return None
+    return width * math.cos(angle) + math.sqrt(root)
+
+
+def cliff_profile(cliff_normal, width):
+    """A profile tangent to one face and ending on the other's far edge.
+
+    The arc has the radius asked for, touches the tangent face at T and passes
+    through the cliff point P, ``width`` along the cliff face. With ``a`` the
+    wedge angle, T is ``s = w cos a + sqrt(2 r w sin a - w^2 sin^2 a)`` along
+    its face.
+    """
+    def profile(point, normals, radius, convex, section):
+        import Part
+
+        u = _in_face(normals, convex)
+        cliff = 0 if normals[0].getAngle(cliff_normal) < 1e-6 else 1
+        u_cliff, u_tangent = u[cliff], u[1 - cliff]
+        angle = u_tangent.getAngle(u_cliff)
+        s = cliff_reach(radius, width, angle)
+        if s is None:
+            raise RuntimeError("the cliff is beyond the blend's reach")
+        tangent = point + u_tangent * s
+        side = u_cliff - u_tangent * u_cliff.dot(u_tangent)
+        side.normalize()
+        centre = tangent + side * radius
+        cliff_point = point + u_cliff * width
+        towards = (tangent + cliff_point) * 0.5 - centre
+        towards.normalize()
+        middle = centre + towards * radius
+        return Part.Wire([Part.LineSegment(tangent, point).toShape(),
+                          Part.LineSegment(point, cliff_point).toShape(),
+                          Part.Arc(cliff_point, middle, tangent).toShape()])
+    return profile
+
+
+def _cliff_side(item):
+    """The support face the blend runs off, and its width, if constant.
+
+    The one too narrow for the setback: the other face may end at a sharp edge
+    too (a plate's far side), with room to spare.
+    """
+    for side in item.sides:
+        if not any(k == diagnosis.CLIFF for k in side.kinds):
+            continue
+        widths = [w for w in side.widths if w is not None]
+        if not widths or max(widths) - min(widths) > 1e-6:
+            continue
+        if widths[0] >= item.radius * side.setback - 1e-9:
+            continue
+        # The other face must hold the blend: it touches that one at s, a
+        # little past the ordinary setback.
+        other = next(o for o in item.sides if o is not side)
+        room = [w for w in other.widths if w is not None]
+        angle = math.pi - 2 * math.atan(side.setback) if side.setback else math.pi / 2
+        reach = cliff_reach(item.radius, widths[0], angle)
+        if reach is None or not room or reach > min(room) * (1 - 1e-6):
+            continue
+        return side, widths[0]
+    return None, None
+
+
+def bridge_r3(shape, specs):
+    """Cliff-edge blends: where the ball would roll off a face, ride its edge."""
+    found = diagnosis.diagnose(shape, specs, failed=True)
+    if not any(d.kind == diagnosis.CLIFF for d in found):
+        return None
+    if surface.applicable(shape, specs) is not None:
+        return None
+    result = shape
+    for spec, item in zip(specs, found, strict=True):
+        edges = [spec[0]] if result is shape else geometry.locate(result, spec[0])
+        if len(edges) != 1:
+            raise RuntimeError("an earlier blend changed an edge this one needed")
+        law = surface._law(spec)
+        side, width = _cliff_side(item) if item.kind == diagnosis.CLIFF else (None, None)
+        if side is None:
+            result = surface.blend_edge(result, edges[0], law)
+            continue
+        middle = diagnosis._station_point(spec[0], 0.5)
+        normal = surface._normal(side.face, middle)
+        result = surface.blend_edge(result, edges[0], law, cliff_profile(normal, width))
+    return _guard(result, shape, specs)
+
+
+bridge_r3.bridge = True
+bridge_r3.recipe = "R3"
+bridge_r3.label = "ran the blend over the face's far edge (a cliff edge)"
+bridge_r3.builds_laws = True
+
+
+EXACT = (bridge_r1, bridge_r2, bridge_r3)
+
+
+# --- Suggestions: R4 full round, R5 fit radius, R1 partial ---------------------
+
+@dataclass
+class Suggestion:
+    recipe: str
+    text: str
+    shape: object = None
+    specs: list = field(default_factory=list)   # R5: the radii to use instead
+    edges: list = field(default_factory=list)   # the spec indices it covers
+    #: Which maker made it: what an AdvancedBlend stores to rebuild it on the
+    #: next recompute (``accepted``). R5 needs none: it becomes the radii.
+    key: str = ""
+
+    def __repr__(self):
+        return "<Suggestion %s: %s>" % (self.recipe, self.text)
+
+
+def full_round(shape, specs, pair):
+    """Replace the narrow face between ``specs[pair[0]]`` and ``specs[pair[1]]``
+    with one round tangent to both side walls (R4).
+
+    For parallel walls: corner pieces (the strip, half its width deep, less a
+    cylinder of half its width) are cut away on a convex face, filled in on a
+    concave one.
+    """
+    import Part
+
+    a, b = specs[pair[0]][0], specs[pair[1]][0]
+    if a.Curve.TypeId != "Part::GeomLine" or b.Curve.TypeId != "Part::GeomLine":
+        raise RuntimeError("a full round needs straight edges")
+    direction = a.Curve.Direction
+    if abs(abs(direction.dot(b.Curve.Direction)) - 1) > 1e-6:
+        raise RuntimeError("the edges are not parallel")
+    shared = [f for f in geometry.adjacent_faces(shape, a)
+              if any(f.isSame(g) for g in geometry.adjacent_faces(shape, b))]
+    if len(shared) != 1 or shared[0].Surface.TypeId != "Part::GeomPlane":
+        raise RuntimeError("the edges do not bound one flat face")
+    face = shared[0]
+    p1 = a.Vertexes[0].Point
+    across = b.Curve.projectPoint(p1) - p1
+    width = across.Length
+    walls = []
+    for edge in (a, b):
+        wall = [f for f in geometry.adjacent_faces(shape, edge) if not f.isSame(face)]
+        if len(wall) != 1 or wall[0].Surface.TypeId != "Part::GeomPlane":
+            raise RuntimeError("a side wall is not flat")
+        walls.append(wall[0])
+    middle = (a.Vertexes[0].Point + a.Vertexes[-1].Point) * 0.5
+    n_face = surface._normal(face, middle)
+    n_walls = [surface._normal(w, middle) for w in walls]
+    if any(abs(n.dot(n_face)) > 1e-6 for n in n_walls) or \
+            abs(n_walls[0].dot(across)) / width < 1 - 1e-6:
+        raise RuntimeError("the side walls are not parallel and square to the face")
+    convex = _is_convex_face(shape, face, middle, n_face)
+    down = -n_face if convex else n_face
+    depth = width / 2.0
+    start = min((v.Point for v in a.Vertexes), key=lambda p: p.dot(direction))
+    length = a.Length
+    corners = [start, start + across, start + across + down * depth, start + down * depth]
+    strip = Part.Face(Part.makePolygon(corners + [corners[0]])).extrude(direction * length)
+    axis_point = start + across * 0.5 + down * depth
+    roll = Part.makeCylinder(depth, length, axis_point, direction)
+    pieces = strip.cut(roll)
+    result = shape.cut(pieces) if convex else shape.fuse(pieces)
+    return result.removeSplitter()
+
+
+def _is_convex_face(shape, face, point, normal):
+    """Is the narrow face the top of a rib (material below) rather than a slot floor?
+
+    Seen from just above the face's middle, beside a wall: outside means a rib.
+    """
+    return not shape.isInside(point + normal * 1e-3, 1e-7, True)
+
+
+def _pairs(found, specs):
+    pairs = []
+    for i, item in enumerate(found):
+        if item.kind != diagnosis.OVERLAP or item.blocker is None:
+            continue
+        for j, spec in enumerate(specs):
+            if j != i and spec[0].isSame(item.blocker):
+                pair = tuple(sorted((i, j)))
+                if pair not in pairs:
+                    pairs.append(pair)
+    return pairs
+
+
+def _rest(specs, covered):
+    return [spec for k, spec in enumerate(specs) if k not in covered]
+
+
+def _valid(result, source, specs):
+    from freecad.blend import validate
+
+    if result is None:
+        return False
+    return bool(validate.validate(result, source=source, specs=specs))
+
+
+def suggest_full_round(shape, specs, found):
+    out = []
+    pairs = _pairs(found, specs)
+    if not pairs:
+        return out
+    result = shape
+    covered = []
+    widths = []
+    for pair in pairs:
+        if any(k in covered for k in pair):
+            continue
+        located = [geometry.locate(result, specs[k][0]) for k in pair]
+        if any(len(edges) != 1 for edges in located):
+            continue
+        current = [(located[0][0],) + tuple(specs[pair[0]][1:]),
+                   (located[1][0],) + tuple(specs[pair[1]][1:])]
+        narrow = [f for f in geometry.adjacent_faces(result, current[0][0])
+                  if any(f.isSame(g) for g in geometry.adjacent_faces(result, current[1][0]))]
+        try:
+            result = full_round(result, current, (0, 1))
+        except Exception:
+            continue
+        covered += list(pair)
+        # The narrow face's other edges (a rib's ends) went with it: the
+        # round's own ends replace them.
+        if narrow:
+            covered += [k for k, spec in enumerate(specs) if k not in covered
+                        and any(spec[0].isSame(e) for e in narrow[0].Edges)]
+        widths.append(current[0][0].Curve.projectPoint(current[1][0].Vertexes[0].Point)
+                      .distanceToPoint(current[1][0].Vertexes[0].Point))
+    if not covered:
+        return out
+    rest = _rest(specs, covered)
+    if rest:
+        moved, lost = _located(result, rest)
+        if lost:
+            return out
+        try:
+            result = _inner_solve(result, moved)
+        except RuntimeError:
+            return out
+    check = [spec for k, spec in enumerate(specs) if k in covered] + rest
+    if _valid(result, shape, check):
+        radii = ", ".join("%.3g" % (w / 2) for w in widths)
+        text = "Full round across the narrow face%s (radius %s) in place of %d blends" % (
+            "s" * (len(widths) > 1), radii, len(covered))
+        out.append(Suggestion("R4", text, shape=result, edges=sorted(covered),
+                              key="full-round"))
+    return out
+
+
+def _sliver_faces(shape, found):
+    """The sliver faces the diagnosis found, each once."""
+    slivers = []
+    for item in found:
+        if item.kind != diagnosis.SLIVER_CLASS or item.where is None:
+            continue
+        index = diagnosis.STATIONS.index(item.where)
+        for side in item.sides:
+            if not side.face.isSame(item.face):
+                continue
+            width = side.widths[index]
+            if width is not None and width < item.radius * diagnosis.SLIVER:
+                face = side.face
+            else:
+                across = [f for f in geometry.adjacent_faces(shape, item.blocker)
+                          if not f.isSame(item.face)]
+                face = across[0] if across else None
+            if face is not None and not any(face.isSame(f) for f in slivers):
+                slivers.append(face)
+    return slivers
+
+
+def suggest_without_sliver(shape, specs, found):
+    """Remove a sliver face (a step far smaller than the radius), then blend.
+
+    The sliver goes with one of its neighbours, so the faces either side of it
+    close up: a 0.05 mm step becomes one flat top. It changes the part by the
+    sliver's size, so it is offered, never built on its own.
+    """
+    out = []
+    for sliver in _sliver_faces(shape, found):
+        size = min(e.Length for e in sliver.Edges)
+        best = None
+        for edge in sliver.Edges:
+            if edge.Length < size * 2:
+                continue  # across the sliver, not along it
+            for other in geometry.adjacent_faces(shape, edge):
+                if other.isSame(sliver):
+                    continue
+                try:
+                    suppressed, _added, _removed = _suppress(shape, [sliver, other])
+                except Exception:
+                    continue
+                moved, lost = _located(suppressed, specs)
+                if not moved:
+                    continue
+                try:
+                    result = _inner_solve(suppressed, moved)
+                except RuntimeError:
+                    continue
+                if not _valid(result, shape, moved):
+                    continue
+                if best is None or len(lost) < len(best[1]):
+                    best = (result, lost, moved)
+        if best is not None:
+            result, lost, moved = best
+            note = "" if not lost else "; %d blend%s on it left out" % (
+                len(lost), "s" * (len(lost) > 1))
+            out.append(Suggestion("R1", "Remove the %.3g mm sliver, then blend%s" % (size, note),
+                                  shape=result, specs=moved, key="sliver",
+                                  edges=[i for i, spec in enumerate(specs)
+                                         if not any(spec is x for x in lost)]))
+            break
+    return out
+
+
+def _fitted(spec, item):
+    """The spec, shrunk to fit: a law where the room varies along the edge."""
+    if item.fit is None or item.fits_as_asked:
+        return spec
+    stations = [(t, f) for t, f in zip(diagnosis.STATIONS, item.fits, strict=True)
+                if f is not None]
+    need = [diagnosis._radius_at(spec, t) for t, _ in stations]
+    sizes = [min(n, f * FIT_MARGIN) for n, (_t, f) in zip(need, stations, strict=True)]
+    if max(sizes) - min(sizes) < 1e-9:
+        return (spec[0], sizes[0])
+    section = spec[1].section if geometry.is_law(spec) else geometry.CIRCULAR
+    points = [(0.0, sizes[0])] + [(t, s) for (t, _f), s in zip(stations, sizes, strict=True)]
+    points.append((1.0, sizes[-1]))
+    return (spec[0], geometry.Law(points, section))
+
+
+def suggest_fit(shape, specs, found, names=None):
+    """R5: the radius asked for wherever it fits, eased down where it does not."""
+    from freecad.blend import strategies
+
+    out = []
+    fitted = [_fitted(spec, item) for spec, item in zip(specs, found, strict=True)]
+    if all(a is b for a, b in zip(fitted, specs, strict=True)):
+        return _suggest_scaled(shape, specs)
+    candidates = [fitted]
+    # The laws need the surface builder; offer a plain radius too, the
+    # smallest each edge needs, which OCCT can build with any neighbours.
+    plain = [(spec[0], geometry.smallest(spec)) if geometry.is_law(spec) and not
+             geometry.is_law(original) else spec
+             for spec, original in zip(fitted, specs, strict=True)]
+    if any(a is not b for a, b in zip(plain, fitted, strict=True)):
+        candidates.append(plain)
+    for candidate in candidates:
+        result, attempts = strategies.solve(shape, candidate, strategies=strategies.PLAIN)
+        if result is not None:
+            changed = [i for i, (a, b) in enumerate(zip(candidate, specs, strict=True))
+                       if a is not b]
+            out.append(Suggestion("R5", _describe_fit(candidate, specs, changed, names),
+                                  shape=result, specs=candidate, edges=changed, key="fit"))
+            break
+    if not out:
+        out += _suggest_scaled(shape, specs)
+    return out
+
+
+def _describe_fit(candidate, specs, changed, names=None):
+    parts = []
+    for i in changed:
+        spec = candidate[i]
+        label = names[i] if names else "edge %d" % (i + 1)
+        if geometry.is_law(spec):
+            parts.append("%s eased from %.3g to %.3g where it is tight"
+                         % (label, geometry.largest(specs[i]), geometry.smallest(spec)))
+        else:
+            parts.append("%s at %.3g" % (label, geometry.largest(spec)))
+    if len(parts) > 3:
+        return "Fit the radius to the room there is on %d edges" % len(parts)
+    return "Fit the radius to the room there is: " + "; ".join(parts)
+
+
+def _scaled(specs, factor):
+    out = []
+    for spec in specs:
+        if geometry.is_law(spec):
+            law = spec[1]
+            out.append((spec[0], geometry.Law([(t, r * factor) for t, r in law.points],
+                                              law.section)))
+        else:
+            out.append((spec[0],) + tuple(r * factor for r in spec[1:]))
+    return out
+
+
+def _suggest_scaled(shape, specs, steps=(0.9, 0.75, 0.5, 0.25)):
+    """R5 where room cannot be measured: the largest scale of every radius that
+    builds, found by trying a few and narrowing between the last two."""
+    from freecad.blend import strategies
+
+    def builds(factor):
+        result, _ = strategies.solve(shape, _scaled(specs, factor),
+                                     strategies=strategies.PLAIN)
+        return result
+
+    low, high, best = None, 1.0, None
+    for factor in steps:
+        result = builds(factor)
+        if result is not None:
+            low, best = factor, result
+            break
+        high = factor
+    if low is None:
+        return []
+    for _ in range(3):
+        middle = (low + high) / 2
+        result = builds(middle)
+        if result is not None:
+            low, best = middle, result
+        else:
+            high = middle
+    scaled = _scaled(specs, low)
+    return [Suggestion("R5", "Every radius at %.0f%% of what was asked (largest %.3g)"
+                       % (low * 100, max(geometry.largest(s) for s in scaled)),
+                       shape=best, specs=scaled, edges=list(range(len(specs))), key="fit")]
+
+
+def suggest_partial(shape, specs, found):
+    """R1 without the blends on the feature itself, when only those fail."""
+    try:
+        result, lost = suppressed_blend(shape, specs, found)
+    except Exception:
+        return []
+    if result is None or not lost:
+        return []
+    kept = [s for s in specs if not any(s is lost_spec for lost_spec in lost)]
+    if not _valid(result, shape, kept):
+        return []
+    try:
+        _guard(result, shape, specs)
+    except Unchanged:
+        return []
+    covered = [i for i, s in enumerate(specs) if any(s is x for x in kept)]
+    return [Suggestion("R1", "Suppress the feature in the way, blend, restore it; "
+                             "%d blend%s on the feature itself left out"
+                             % (len(lost), "s" * (len(lost) > 1)),
+                       shape=result, specs=kept, edges=covered, key="partial")]
+
+
+MAKERS = {
+    "partial": lambda shape, specs, found: suggest_partial(shape, specs, found),
+    "sliver": lambda shape, specs, found: suggest_without_sliver(shape, specs, found),
+    "full-round": lambda shape, specs, found: suggest_full_round(shape, specs, found),
+}
+
+
+def accepted(shape, specs, key):
+    """Rebuild a suggestion the person accepted, on the shape as it is now.
+
+    Returns the :class:`Suggestion`, or ``None`` if that recipe no longer
+    produces a valid result (the part changed under it).
+    """
+    maker = MAKERS.get(key)
+    if maker is None:
+        raise ValueError("unknown bridge %r" % key)
+    found = diagnosis.diagnose(shape, specs, failed=True)
+    for suggestion in maker(shape, specs, found):
+        if suggestion.key == key:
+            return suggestion
+    return None
+
+
+def bridge_shape(result, source):
+    """What a bridge changed: the material added and removed, for a preview."""
+    import Part
+
+    pieces = []
+    for piece in (result.cut(source), source.cut(result)):
+        pieces += [s for s in piece.Solids if s.Volume > 1e-9]
+    return Part.makeCompound(pieces) if pieces else Part.Shape()
+
+
+def suggest(shape, specs, found=None, names=None):
+    """Validated approximations to offer when nothing exact could be built.
+
+    Never applied by the solver: each changes what was asked, so the person
+    chooses. Ordered nearest to the request first.
+    """
+    found = found if found is not None else diagnosis.diagnose(shape, specs, failed=True)
+    out = []
+    for maker in (suggest_partial, suggest_without_sliver, suggest_full_round,
+                  suggest_fit):
+        try:
+            if maker is suggest_fit:
+                out += maker(shape, specs, found, names)
+            else:
+                out += maker(shape, specs, found)
+        except Exception:
+            continue
+    return out

@@ -180,14 +180,20 @@ def _samples(edge, count=3):
     return [edge.valueAt(first + (last - first) * i / (count - 1)) for i in range(count)]
 
 
-def locate(shape, edge, tolerance=1e-6):
+def locate(shape, edge, tolerance=1e-6, extended=False):
     """The edges of ``shape`` that are what is left of ``edge``.
 
     A fillet rebuilds its neighbours, so after one pass the edges of the original
     no longer belong to the result: the second ``makeFillet`` on them raises
     "edge does not belong to the shape". What survives is a piece of the same
     curve, perhaps trimmed where a fillet now ends. Find those pieces.
+
+    ``extended`` also accepts an edge that runs on along the same curve past
+    the original's ends, as long as it overlaps it: what an edge becomes when
+    something that cut it short is suppressed.
     """
+    if extended:
+        return list(locate(shape, edge, tolerance) or _on_curve(shape, edge, tolerance))
     for candidate in shape.Edges:
         if candidate.isSame(edge):
             return [candidate]
@@ -200,6 +206,28 @@ def locate(shape, edge, tolerance=1e-6):
         if all(edge.distToShape(_vertex(p))[0] < tolerance for p in _samples(candidate)):
             found.append(candidate)
     return found
+
+
+def _on_curve(shape, edge, tolerance):
+    found = []
+    curve = edge.Curve
+    for candidate in shape.Edges:
+        if is_degenerate(candidate) or candidate.Curve.TypeId != curve.TypeId:
+            continue
+        try:
+            on = all(curve.value(curve.parameter(p)).distanceToPoint(p) < tolerance
+                     for p in _samples(candidate, 5))
+        except Exception:
+            continue
+        if on and candidate.distToShape(edge)[0] < tolerance and \
+                candidate.Length > tolerance and _overlaps(candidate, edge, tolerance):
+            found.append(candidate)
+    return found
+
+
+def _overlaps(a, b, tolerance):
+    """More than touching: some of ``b``'s length lies on ``a``."""
+    return any(a.distToShape(_vertex(p))[0] < tolerance for p in _samples(b, 5)[1:-1])
 
 
 def _vertex(point):

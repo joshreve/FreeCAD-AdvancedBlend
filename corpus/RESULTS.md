@@ -1,31 +1,36 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 31 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 45 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
 | | |
 |---|---|
-| cases | 60 |
-| stock silently invalid | 8 |
+| cases | 71 |
+| stock silently invalid | 10 |
 | stock crashed | 0 |
-| stock failed loudly | 7 |
-| bad stock results caught | 8 |
-| bad stock results rescued | 0 |
-| stock failures rescued | 0 |
+| stock failed loudly | 15 |
+| bad stock results caught | 9 |
+| bad stock results rescued | 1 |
+| stock failures rescued | 4 |
 | beyond stock, built | 4 |
 | beyond stock, refused | 2 |
 | false refusals | 0 |
+| overflow cases | 24 |
+| overflow rescued | 5 |
+| overflow offered a suggestion | 17 |
+| wrong treatment | 0 |
 | returned invalid | 0 |
+| suggested invalid | 0 |
 | crashed | 0 |
 | worker errors | 0 |
 
 ```
 case                               stock FreeCAD       freecad-blend
----------------------------------  ------------------  ------------------------------
+---------------------------------  ------------------  ----------------------------------
 box-single-edge-small              valid               valid (all_at_once)
 box-all-edges-modest               valid               valid (all_at_once)
-box-all-edges-oversized            SILENTLY-INVALID    refused up front
+box-all-edges-oversized            SILENTLY-INVALID    suggested (R5)
 box-all-edges-at-limit             valid               valid (all_at_once)
 box-all-edges-equal-adjacent       valid               valid (all_at_once)
 box-corner-three-radii             valid               valid (all_at_once)
@@ -36,31 +41,31 @@ chamfered-box-all-edges            valid               valid (all_at_once)
 thin-plate-edges                   valid               valid (all_at_once)
 thin-plate-corners-past-thickness  valid               valid (all_at_once)
 rib-root                           failed              refused after 5 tries
-rib-top                            SILENTLY-INVALID    refused up front
+rib-top                            SILENTLY-INVALID    suggested (R4, R5)
 shell-rim                          valid               valid (all_at_once)
-shell-rim-oversized                failed              refused after 5 tries
+shell-rim-oversized                failed              suggested (R4, R5)
 shell-outer                        valid               valid (all_at_once)
-shell-outer-through-wall           SILENTLY-INVALID    refused after 4 tries
-shell-outer-oversized              SILENTLY-INVALID    refused up front
+shell-outer-through-wall           SILENTLY-INVALID    suggested (R5)
+shell-outer-oversized              SILENTLY-INVALID    suggested (R5)
 shell-inner                        valid               valid (all_at_once)
 shell-all-edges-2mm                valid               valid (all_at_once)
-shell-all-edges-2mm-half-wall      failed              refused after 5 tries
-shell-all-edges-4mm-oversized      SILENTLY-INVALID    refused after 5 tries
+shell-all-edges-2mm-half-wall      failed              suggested (R5)
+shell-all-edges-4mm-oversized      SILENTLY-INVALID    suggested (R5)
 shell-outward-all-edges            SILENTLY-INVALID    refused after 5 tries
 plate-hole-top-edges               valid               valid (all_at_once)
-plate-hole-near-edge               failed              refused after 5 tries
+plate-hole-near-edge               failed              suggested (R1, R5)
 pocket-floor                       valid               valid (all_at_once)
-pocket-floor-oversized             failed              refused up front
+pocket-floor-oversized             failed              suggested (R5)
 sphere-pocket                      valid               valid (all_at_once)
 sphere-pocket-large                valid               valid (all_at_once)
 boss-root                          valid               valid (all_at_once)
-boss-root-oversized                SILENTLY-INVALID    refused after 1 try
+boss-root-oversized                SILENTLY-INVALID    suggested (R5)
 l-bracket-inner-corner             valid               valid (all_at_once)
 l-bracket-large                    valid               valid (all_at_once)
 l-bracket-unsplit                  valid               valid (all_at_once)
 coplanar-boxes-unsplit             valid               valid (all_at_once)
-step-sliver                        failed              refused up front
-step-sliver-all-edges              failed              refused up front
+step-sliver                        failed              suggested (R1)
+step-sliver-all-edges              failed              suggested (R1)
 pipe-cross                         valid               valid (all_at_once)
 pipe-tee                           valid               valid (all_at_once)
 pipe-tee-equal                     valid               valid (all_at_once)
@@ -81,6 +86,17 @@ g2-constant                        n/a                 valid (surface_built)
 g2-law-l-bracket                   n/a                 valid (surface_built)
 law-on-a-circle                    n/a                 refused after 1 try
 law-at-a-corner                    n/a                 refused after 1 try
+blind-hole-near-edge               failed              suggested (R1, R5)
+slot-near-edge                     failed              valid (surface_built)
+boss-near-edge                     failed              valid (surface_built)
+hole-near-corner                   SILENTLY-INVALID    valid (bridge_r1)
+step-0.2                           failed              suggested (R1)
+wall-foot-oversized                failed              valid (bridge_r3)
+pocket-one-floor-edge-oversized    failed              valid (bridge_r3)
+rib-top-2mm                        SILENTLY-INVALID    suggested (R4, R5)
+slot-floor-overlap                 failed              suggested (R4, R5)
+plate-front-overlap                failed              suggested (R4, R5)
+rounded-slab-top-oversized         valid               valid (all_at_once)
 sewn-half-cylinders                valid               valid (all_at_once)
 sewn-half-cylinders-tilted         SILENTLY-INVALID    refused after 1 try
 ```

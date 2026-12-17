@@ -199,42 +199,42 @@ def _in_feature(shape, face, blocker, specs):
 
 
 def feature_faces(shape, face, blocker):
-    """The faces of the hole or boss whose rim is ``blocker``: its walls, grown
-    across their own edges, but never back onto ``face`` or beyond the faces
-    that touch only the feature (a blind hole's floor, a boss's top)."""
-    loop = next((w for w in face.Wires if any(e.isSame(blocker) for e in w.Edges)), None)
+    """The faces of the hole or boss whose rim is ``blocker``.
+
+    Start from the walls standing on the rim and grow across their edges. A
+    face that holds the feature as one of its *inner* loops is a host, like
+    ``face`` itself (the far side of a through hole); a face whose *outer* loop
+    it reaches is part of the feature (a blind hole's floor, a boss's top).
+    """
+    loop = _loop_of(face, blocker)
     if loop is None:
         return []
-    found = []
-    frontier = []
+    found, frontier = [], []
     for edge in loop.Edges:
         for other in geometry.adjacent_faces(shape, edge):
-            if not other.isSame(face) and not any(other.isSame(f) for f in found):
+            if not other.isSame(face) and not _contains(found, other):
                 found.append(other)
                 frontier.append(other)
-    body = [face]
     while frontier:
         current = frontier.pop()
         for edge in current.Edges:
             for other in geometry.adjacent_faces(shape, edge):
-                if any(other.isSame(f) for f in found + body):
+                if other.isSame(face) or _contains(found, other):
                     continue
-                # Grow only onto faces that never touch the main body's face:
-                # a hole's floor yes; the plate's underside (a through hole) no.
-                if _touches_outer(shape, other, face):
-                    continue
-                if other.Area > face.Area:
-                    continue
+                inner = _loop_of(other, edge)
+                if inner is None or not inner.isSame(other.OuterWire):
+                    continue  # a host: the feature is a hole in it
                 found.append(other)
                 frontier.append(other)
     return found
 
 
-def _touches_outer(shape, other, face):
-    # A face is part of the main body if it shares an edge with the outer
-    # loop of any face the feature is not cut into. Approximated: it is larger
-    # than a third of the shape's area, or it carries the shape's own outline.
-    return other.Area > shape.Area / 3
+def _loop_of(face, edge):
+    return next((w for w in face.Wires if any(e.isSame(edge) for e in w.Edges)), None)
+
+
+def _contains(faces, face):
+    return any(face.isSame(f) for f in faces)
 
 
 def _setback(inwards):

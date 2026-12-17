@@ -1,0 +1,234 @@
+"""Bridges: intermediate geometry that makes a blend that does not fit, fit."""
+import pytest
+
+
+def _case(name):
+    from corpus import cases
+
+    return cases.build(name)[:2]
+
+
+def _solve(name):
+    from freecad.blend import strategies
+
+    shape, specs = _case(name)
+    result, attempts = strategies.solve(shape, specs)
+    return shape, specs, result, attempts
+
+
+def test_r1_suppresses_the_hole_blends_and_restores_it():
+    import FreeCAD
+
+    shape, specs, result, attempts = _solve("hole-near-corner")
+    assert result is not None and attempts[-1].name == "bridge_r1"
+    # The hole is still there, right through.
+    for z in (0.5, 5, 9.5):
+        assert not result.isInside(FreeCAD.Vector(3.5, 3.5, z), 1e-7, True)
+    # And the corner is blended: the sharp corner point is gone.
+    assert not result.isInside(FreeCAD.Vector(0.05, 10, 9.95), 1e-7, True)
+
+
+def test_r3_rides_over_the_wall_top_at_the_radius_asked():
+    import FreeCAD
+
+    shape, specs, result, attempts = _solve("wall-foot-oversized")
+    assert result is not None and attempts[-1].name == "bridge_r3"
+    arcs = [e for e in result.slice(FreeCAD.Vector(0, 1, 0), 15.0)[0].Edges
+            if e.Curve.TypeId == "Part::GeomCircle"]
+    assert len(arcs) == 2
+    for arc in arcs:
+        assert arc.Curve.Radius == pytest.approx(4.0)
+        tops = [v.Point for v in arc.Vertexes if abs(v.Point.z - 6) < 1e-6]
+        assert tops, "the blend ends on the wall's top edge"
+
+
+def test_a_blend_too_big_for_the_faces_themselves_is_not_bridged(doc):
+    from test_advanced import _cut_box, _front_top
+
+    from freecad.blend import strategies
+
+    cut, _ = _cut_box(doc)
+    result, attempts = strategies.solve(cut.Shape, [(_front_top(cut.Shape)[0], 30.0)])
+    assert result is None
+    assert all(not a.ok for a in attempts)
+
+
+def test_the_zone_check_catches_a_change_far_from_the_edges():
+    import Part
+
+    import FreeCAD
+    from freecad.blend import bridge
+
+    shape, specs = _case("hole-near-corner")
+    far = shape.cut(Part.makeBox(2, 2, 2, FreeCAD.Vector(18, 18, 0)))
+    distance, limit = bridge.changed_outside(far, shape, specs)
+    assert distance > limit
+    with pytest.raises(bridge.Unchanged):
+        bridge._guard(far, shape, specs)
+
+
+@pytest.mark.parametrize("name, recipe", [
+    ("rib-top", "R4"),
+    ("slot-floor-overlap", "R4"),
+    ("plate-front-overlap", "R4"),
+    ("box-all-edges-oversized", "R5"),
+    ("step-0.2", "R1"),
+    ("plate-hole-near-edge", "R1"),
+])
+def test_what_cannot_be_built_exactly_is_offered(name, recipe):
+    from corpus import oracle
+    from freecad.blend import bridge
+
+    shape, specs = _case(name)
+    offered = bridge.suggest(shape, specs)
+    assert recipe in [s.recipe for s in offered], offered
+    for suggestion in offered:
+        assert oracle.faults(suggestion.shape) == [], suggestion
+
+
+def test_a_full_round_has_half_the_width():
+    from freecad.blend import bridge
+
+    shape, specs = _case("rib-top-2mm")
+    rounds = [s for s in bridge.suggest(shape, specs) if s.recipe == "R4"]
+    cylinders = [f for f in rounds[0].shape.Faces if f.Surface.TypeId == "Part::GeomCylinder"]
+    assert cylinders and all(f.Surface.Radius == pytest.approx(1.0) for f in cylinders)
+
+
+def test_the_fit_radius_becomes_a_law_where_the_room_varies():
+    from freecad.blend import bridge, diagnosis, geometry
+
+    shape, specs = _case("hole-near-corner")
+    found = diagnosis.diagnose(shape, specs)
+    fitted = bridge._fitted(specs[0], found[0])
+    assert geometry.is_law(fitted)
+    assert geometry.largest(fitted) == pytest.approx(3.0)
+    assert geometry.smallest(fitted) <= found[0].fit
+
+
+def test_suggestions_are_never_built_by_the_solver():
+    shape, specs, result, attempts = _solve("rib-top")
+    assert result is None
+
+
+def test_the_isolated_solver_reaches_the_bridges_too():
+    from freecad.blend import isolation
+
+    shape, specs = _case("wall-foot-oversized")
+    result, attempts = isolation.solve(shape, specs)
+    assert result is not None and attempts[-1].name == "bridge_r3"
+
+
+def _rib(doc):
+    from corpus import cases
+
+    part = doc.addObject("Part::Feature", "Rib")
+    part.Shape = cases.build("rib-top-2mm")[0]
+    doc.recompute()
+    names = ["Edge%d" % (i + 1) for i, e in enumerate(part.Shape.Edges)
+             if any(e.isSame(t) for t in cases.TOP_EDGES(part.Shape))]
+    return part, names
+
+
+def test_the_panel_offers_and_applies_a_full_round(doc):
+    from freecad.blend import isolation, panel
+
+    part, names = _rib(doc)
+    model = panel.Model(part, names, radius=1.2)
+    report = model.check(isolation.NEVER)
+    assert not report.ok
+    keys = [s.key for s in report.suggestions]
+    assert "full-round" in keys and "fit" in keys
+    assert "Instead, you could" in report.text()
+
+    model.apply(report.suggestions[keys.index("full-round")])
+    again = model.check(isolation.NEVER)
+    assert again.ok and again.accepted.key == "full-round"
+    assert "accepted (R4)" in again.text()
+
+
+def test_applying_a_fit_rewrites_the_radii(doc):
+    from freecad.blend import isolation, panel
+
+    part, names = _rib(doc)
+    model = panel.Model(part, names, radius=1.2)
+    fit = next(s for s in model.check(isolation.NEVER).suggestions if s.key == "fit")
+    model.apply(fit)
+    assert not model.accepted
+    assert min(row.largest for row in model.rows) < 1.2
+    assert model.check(isolation.NEVER).ok
+
+
+def test_an_accepted_bridge_is_parametric_and_survives_reopening(doc, tmp_path):
+    import FreeCAD
+    from freecad.blend import feature, isolation, panel
+
+    part, names = _rib(doc)
+    model = panel.Model(part, names, radius=1.2)
+    report = model.check(isolation.NEVER)
+    model.apply(next(s for s in report.suggestions if s.key == "full-round"))
+    report = model.check(isolation.NEVER)
+    blend = feature.write(doc, part, model.specs(), report.attempts, accept=model.accepted)
+    assert blend.Accept == "full-round" and "Invalid" not in blend.State
+    assert blend.BridgeNote.startswith("R4 (accepted)")
+    assert not blend.BridgeShape.isNull()
+    volume = blend.Shape.Volume
+
+    path = str(tmp_path / "rib.FCStd")
+    doc.saveCopy(path)
+    reopened = FreeCAD.openDocument(path)
+    name = reopened.Name
+    try:
+        again = reopened.getObject(blend.Name)
+        again.touch()
+        reopened.recompute()
+        assert "Invalid" not in again.State, again.Diagnostics
+        assert again.Accept == "full-round"
+        assert again.Shape.Volume == pytest.approx(volume)
+    finally:
+        FreeCAD.closeDocument(name)
+
+
+def test_a_bridged_blend_records_how(doc):
+    from corpus import cases
+    from freecad.blend import advanced
+
+    part = doc.addObject("Part::Feature", "Wall")
+    part.Shape = cases.build("wall-foot-oversized")[0]
+    doc.recompute()
+    specs = cases.specs_for(cases.CASES[cases.names().index("wall-foot-oversized")],
+                            part.Shape)
+    blend = advanced.create(doc, part, specs)
+    assert "Invalid" not in blend.State, blend.Diagnostics
+    assert blend.Strategy == "bridge_r3"
+    assert blend.BridgeNote.startswith("R3:")
+    assert blend.BridgeShape.Volume > 0
+
+
+def test_expand_turns_a_plain_blend_into_a_stock_fillet(doc):
+    from test_advanced import _cut_box, _front_top
+
+    from freecad.blend import advanced, feature
+
+    cut, _ = _cut_box(doc)
+    blend = advanced.create(doc, cut, [(_front_top(cut.Shape)[0], 2.0)])
+    assert blend.Strategy == "all_at_once"
+    volume = blend.Shape.Volume
+    fillet, why = feature.expand(blend)
+    assert why is None and fillet.TypeId == "Part::Fillet"
+    assert fillet.Shape.Volume == pytest.approx(volume)
+
+
+def test_expand_says_why_a_bridge_stays(doc):
+    from corpus import cases
+    from freecad.blend import advanced, feature
+
+    part = doc.addObject("Part::Feature", "Wall")
+    part.Shape = cases.build("wall-foot-oversized")[0]
+    doc.recompute()
+    specs = cases.specs_for(cases.CASES[cases.names().index("wall-foot-oversized")],
+                            part.Shape)
+    blend = advanced.create(doc, part, specs)
+    fillet, why = feature.expand(blend)
+    assert fillet is None and "cliff" in why
+    assert doc.getObject(blend.Name) is not None

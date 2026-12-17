@@ -97,8 +97,14 @@ def _law(spec):
     return geometry.Law([(0.0, r1), (1.0, r2)])
 
 
-def blend_edge(shape, edge, law):
-    """Blend one straight edge between two planar faces, following ``law``."""
+def blend_edge(shape, edge, law, profile=None):
+    """Blend one straight edge between two planar faces, following ``law``.
+
+    ``profile(point, normals, radius, convex, section)`` builds each closed
+    cross-section; the default is the rolling ball's (or G2) profile. The
+    bridges pass their own: a cliff profile, ending on a face's far edge.
+    """
+    profile = profile or _profile
     faces = geometry.adjacent_faces(shape, edge)
     start, end = edge.Vertexes[0].Point, edge.Vertexes[-1].Point
     middle = (start + end) * 0.5
@@ -113,7 +119,7 @@ def blend_edge(shape, edge, law):
     for i in range(count):
         t = i / (count - 1)
         point = start + (end - start) * t
-        profiles.append(_profile(point, normals, law.at(t), convex, law.section))
+        profiles.append(profile(point, normals, law.at(t), convex, law.section))
 
     import Part
 

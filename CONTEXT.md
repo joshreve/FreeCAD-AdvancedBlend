@@ -55,6 +55,12 @@ freecad/blend/
                   lofted cross-sections; the surface_built strategy.
   isolation.py    Crash isolation: solve in a worker process (_worker.py) over
                   BREP; a crash fails one strategy and a fresh worker goes on.
+  diagnosis.py    Why a blend does not fit: contact lines walked across each
+                  face, fit radius per station, overflow class D1-D6.
+  bridge.py       Bridges: exact recipes as strategies (bridge_r1 suppress/
+                  restore, bridge_r2 extend/trim, bridge_r3 cliff) and
+                  approximate suggestions (full round, fit radius, sliver,
+                  partial), never built without the person's Apply.
 corpus/           B0 benchmark. Built BEFORE the tool, on purpose.
   cases.py        The cases: builder, edge selector, radius (or per-edge function).
   oracle.py       Independent judge of a result. Not validate.py.
@@ -271,9 +277,66 @@ shell "Unorientable". Validation rejects all of these, correctly. Next to try:
 build the patch's edges from the neighbours' own curves (so the patch, not the
 neighbour, carries the deviation), or a Coons patch via `GeomFillSurface`.
 
+## Bridges (2026-12-16/17; plan in workspaces/freecad-blend-BRIDGE-PLAN.md)
+
+A blend that does not fit as asked is no longer just refused. **Diagnosis**
+(`diagnosis.py`) walks into each support face, square to the edge, at 11
+stations, and finds what the contact line runs into: the fit radius there and
+the class. Order matters: an obstacle (an inner loop whose walls are smaller
+than the face) beats an overlap even when its rim is requested too; a support
+face narrower than half the radius is a sliver whatever bounds it; neighbours
+sharing a vertex with the edge are ignored (corners are pre-flight's job,
+and counting them flagged the star's points). Straight edges between flat
+faces only; anything else is unmeasured and falls back on `feasibility`.
+
+**Exact bridges are strategies** at the end of `strategies.ORDER`
+(`PLAIN + bridge.EXACT`), so they get validation, crash isolation and "last
+strategy first" for nothing. A pre-flight refusal no longer stops the
+solver: it skips OCCT's own attempts and runs only the bridges.
+
+| Recipe | Built how | Guards |
+|---|---|---|
+| R1 `bridge_r1` | `defeaturing(feature faces)` → solve plainly → cut what the suppression added, fuse what it removed → second pass for the feature's own edges | feature = walls on the inner loop, grown onto faces whose *outer* loop they reach (a blind hole's floor) but not faces holding them as an inner loop (a through hole's far side); all lost edges must rebuild |
+| R2 `bridge_r2` | the surface builder past pre-flight | only for obstacles, and only if the blend fits once the features are suppressed (else r=30 on a 20 mm box "built") |
+| R3 `bridge_r3` | surface builder with a cliff profile: arc of the radius asked, tangent to one face at `s = w cos a + sqrt(2 r w sin a - w^2 sin^2 a)`, through the far edge of the other | the cliff side is the face too narrow for the setback (the other face may end at a sharp edge too); the tangent face must hold `s` |
+
+Every bridge then passes `changed_outside`: no point of the symmetric
+difference farther than 2.2 r from the requested edges.
+
+**Suggestions** (`bridge.suggest`) are validated but never built by the solver:
+R1 partial (the feature's own edges left out), sliver removal (the sliver plus a
+neighbour suppressed; edges found with `locate(extended=True)`, since they get
+longer), R4 full round (parallel walls square to a narrow face: corner strips
+less a half-width cylinder, cut or fused), R5 fit (per-station
+`min(asked, 0.97 fit)` as a law, a plain radius, or a scale found by bisection
+when nothing could be measured). The panel lists them; Preview ghosts what each
+changes in the scene graph (no document object); Apply rewrites the radii (R5)
+or stores the recipe in the AdvancedBlend's `Accept`, which `execute` rebuilds
+via `bridge.accepted` and refuses loudly if it no longer validates.
+`BridgeShape`/`BridgeNote` record what the last bridge changed.
+
+**Naming**: surface-built faces are declared generated from their edge
+(`wedge.mapShapes([(shape.getElement("EdgeN"), blend_face)], [], "BRG")`, with
+`wedge.Tag = shape.Tag`). A downstream link then follows the face across
+renumbering and law changes. A split edge loses the link, exactly as an OCCT
+fillet's face does (measured). FreeCAD 1.1's `getElement` returns sub-shapes
+with no map, so there the names stay wedge-derived.
+
+**Expand to stock features**: only an as-asked `all_at_once` blend has a stock
+counterpart (`Part::Fillet`); every bridge says why it stays.
+
+Corpus: 71 cases, 24 labelled with an overflow class and the treatments that
+are a right answer (`Case.overflow`, `Case.accepts`). 5 rescued exactly, 17
+offered an accepted suggestion, 0 wrong treatments, 0 suggestions invalid, on
+both builds. R6 (staged) measured and dropped: the two overflow cases with no
+offer (`rib-root`, `shell-outward-all-edges`) are OCCT failures at any radius.
+
 ## Next
 
 B2, remaining: corner patches (above), curved edges and faces (the profile
-assumes flat faces), and face-to-face blends. B3 stays unstarted: the corpus
+assumes flat faces), and face-to-face blends. Bridges, remaining: R2 and R3
+on curved faces (`Surface::Extend`), R3 where cliff edges meet at a corner
+(`pocket-floor-oversized`), diagnosis of circular edges (`boss-root-oversized`).
+See `workspaces/freecad-blend-ISSUES.md`. B3 stays unstarted: the corpus
 shows the radius law and G2 gaps served by surface-built blends where they are
 in scope, so no native binding is needed yet.

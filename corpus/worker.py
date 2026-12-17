@@ -59,22 +59,31 @@ def ours(shape, specs):
     if result is not None:
         return result, attempts[-1].name
     if attempts and attempts[0].name == "preflight":
-        return None, "refused up front"
+        bridged = [a for a in attempts[1:] if a.detail != "not applicable"]
+        if not bridged:
+            return None, "refused up front"
+        return None, "refused up front, %d bridge%s failed" % (
+            len(bridged), "s" * (len(bridged) > 1))
     tried = [a for a in attempts if a.detail != "not applicable"]
     return None, "refused after %d tr%s" % (len(tried), "y" if len(tried) == 1 else "ies")
 
 
-def _treatment(detail):
-    """Which bridge recipe built a result: "bridge R1: ..." names it.
+def _suggestions(shape, specs, oracle):
+    """What the panel would offer instead, each judged by the oracle."""
+    from freecad.blend import bridge
 
-    A plain strategy is no treatment at all, except the surface builder, whose
-    wedge notches whatever is in its way: R2 (extend and trim) for flat faces.
+    return [{"recipe": s.recipe, "text": s.text, "faults": oracle.faults(s.shape)}
+            for s in bridge.suggest(shape, specs)]
+
+
+def _treatment(detail):
+    """Which bridge recipe built a result: strategy ``bridge_r1`` is R1.
+
+    A plain strategy built it as asked: no treatment.
     """
-    if not detail:
-        return ""
-    if detail.startswith("bridge "):
-        return detail.split()[1].rstrip(":")
-    return "R2" if detail == "surface_built" else ""
+    if detail and detail.startswith("bridge_r"):
+        return "R" + detail[len("bridge_r"):]
+    return ""
 
 
 def main(name, mode):
@@ -87,6 +96,8 @@ def main(name, mode):
     shape, specs, _note = cases.build(name)
     result, detail = (stock if mode == "stock" else ours)(shape, specs)
     out = {"edges": len(specs), "detail": detail, "treatment": _treatment(detail)}
+    if mode == "ours" and result is None:
+        out["suggestions"] = _suggestions(shape, specs, oracle)
     if result is not None:
         out["faults"] = oracle.faults(result)
         with contextlib.suppress(Exception):

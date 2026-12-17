@@ -7,7 +7,7 @@ import FreeCAD
 
 ICONS = os.path.join(os.path.dirname(__file__), "resources", "icons")
 
-COMMANDS = ["Blend_Fillet", "Blend_SelectChain", "Blend_MaxRadius"]
+COMMANDS = ["Blend_Fillet", "Blend_SelectChain", "Blend_MaxRadius", "Blend_ExpandToFeatures"]
 
 
 def _selected_edges():
@@ -92,19 +92,59 @@ class _MaxRadius:
         return bool(_selected_edges()[1])
 
     def Activated(self):
-        from freecad.blend import feasibility
+        from freecad.blend import diagnosis, feasibility
 
         base, edges = _selected_edges()
         if not edges:
             return
+        specs = [(edge, 1.0) for edge in edges]
         for index, edge in enumerate(edges):
+            fit = diagnosis.fit_radius(base.Shape, specs[index], specs)
+            limit = fit if fit is not None else feasibility.max_radius(base.Shape, edge, edges)
             FreeCAD.Console.PrintMessage(
-                "Blend: edge %d can take up to %.3f mm.\n"
-                % (index + 1, feasibility.max_radius(base.Shape, edge, edges))
-            )
+                "Blend: edge %d can take up to %.3f mm.\n" % (index + 1, limit))
+
+
+class _ExpandToFeatures:
+    """Swap an AdvancedBlend for stock features, for files shared with stock FreeCAD."""
+
+    def GetResources(self):
+        return {
+            "MenuText": "Expand to stock features",
+            "ToolTip": "Replace the selected advanced blend with a stock Part Fillet, "
+                       "where one builds the same result",
+            "Pixmap": os.path.join(ICONS, "blend.svg"),
+        }
+
+    def _blend(self):
+        from freecad.blend import advanced
+
+        for obj in FreeCADGui.Selection.getSelection():
+            if getattr(getattr(obj, "Proxy", None), "__class__", None) is advanced.AdvancedBlend:
+                return obj
+        return None
+
+    def IsActive(self):
+        return self._blend() is not None
+
+    def Activated(self):
+        from freecad.blend import feature
+
+        blend = self._blend()
+        doc = blend.Document
+        doc.openTransaction("Expand blend")
+        fillet, why = feature.expand(blend)
+        doc.commitTransaction()
+        if fillet is None:
+            FreeCAD.Console.PrintWarning(
+                "Blend: %s stays an advanced blend: %s.\n" % (blend.Label, why))
+        else:
+            FreeCAD.Console.PrintMessage(
+                "Blend: %s is now a stock Part Fillet.\n" % fillet.Label)
 
 
 def register():
     FreeCADGui.addCommand("Blend_Fillet", _Fillet())
     FreeCADGui.addCommand("Blend_SelectChain", _SelectChain())
     FreeCADGui.addCommand("Blend_MaxRadius", _MaxRadius())
+    FreeCADGui.addCommand("Blend_ExpandToFeatures", _ExpandToFeatures())

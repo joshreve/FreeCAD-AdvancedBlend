@@ -24,8 +24,15 @@ So the first job here is not exotic geometry. It is honesty.
   largest radius each edge can take, shown in red when exceeded. *Whole smooth
   run* adds every edge that carries on without a corner. *Check* says whether
   the blend works, and if not, which edges are too big and by how much.
-- **Pre-flight.** Refuses a radius that cannot fit before OCCT is asked, and
-  tells you the largest radius the edge *can* take.
+- **Pre-flight and diagnosis.** Measures how far each blend can reach across
+  its faces, says what is in the way (a hole, another blend, the face's edge, a
+  sliver) and the largest radius that fits, before OCCT is asked.
+- **Bridges.** When a blend does not fit as asked, it builds intermediate
+  geometry so it does: suppresses the hole in the way, blends, and restores it;
+  trims what is in the way; or rides a too-short wall's top edge (a cliff edge).
+  When nothing exact works, the panel offers validated alternatives (a full
+  round across a narrow face, the radius fitted to the room there is, the
+  sliver removed) with a preview, and *Apply* stores your choice.
 - **Real validation.** Validity, solid count, a volume change sized to the
   fillets asked for, degenerate faces and the boolean self-intersection check.
   Never trusts the success flag: a 9 mm fillet through a 1 mm wall passes
@@ -56,7 +63,8 @@ change against a baseline rather than a claim:
 python -I corpus/run.py
 ```
 
-60 cases, including reproductions of upstream reports. Each is run twice, as a
+71 cases, including reproductions of upstream reports and 24 requests that do
+not fit as asked. Each is run twice, as a
 stock `Part::Fillet` and through this tool, each in its own process, and both
 are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
 
@@ -66,7 +74,9 @@ are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
 | of those, caught by this tool | 8 |
 | cases stock builds correctly that this refuses | 0 |
 | radius laws and G2 sections built (stock cannot express them) | 4 of 6 |
-| invalid results returned | 0 |
+| requests that do not fit: built exactly by a bridge | 5 of 24 |
+| ... offered a validated alternative instead | 17 of 24 |
+| invalid results returned, or suggested | 0 |
 
 The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 
@@ -84,6 +94,7 @@ The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 | B0 | Benchmark corpus ✔ |
 | B1 | Pre-flight, validation, strategy solver, crash isolation, the panel, toponaming edge refs ✔ |
 | B2 | Surface-built blends: radius laws and G2 ✔; corner patches, curved edges, face-to-face to come |
+| B2b | Bridges: diagnosis, suppress/restore, cliff, full round, fit radius ✔; curved faces to come |
 | B3 | *Optional*, upstream only — see `CONTEXT.md` §C++ |
 
 Three OCCT parameters have no Python binding at any level: `SetRadius` with a
