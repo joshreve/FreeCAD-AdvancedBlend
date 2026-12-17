@@ -20,7 +20,8 @@ NATIVE_STRATEGY = "all_at_once"
 def write(doc, base, specs, attempts, name="Blend"):
     """Store a solved blend. Returns the created object.
 
-    ``specs`` is the ``(edge, radius)`` or ``(edge, r1, r2)`` list; ``attempts`` the solver's record.
+    ``specs`` is the ``(edge, radius)`` or ``(edge, r1, r2)`` list;
+    ``attempts`` the solver's record.
     """
     strategy = attempts[-1].name if attempts else None
 
