@@ -88,3 +88,21 @@ def test_limits_take_the_other_rows_into_account(doc):
     alone = panel.Model(part, ["Edge1"]).limits()[0]
     together = panel.Model(part, ["Edge%d" % i for i in range(1, 13)]).limits()[0]
     assert alone == 10.0 and together == 5.0
+
+
+def test_a_law_row_and_a_g2_section_become_laws(doc):
+    import Part
+
+    from freecad.blend import geometry, isolation, panel
+
+    part = _part(doc, Part.makeBox(20, 10, 10))
+    model = panel.Model(part, ["Edge1"], radius=1.0)
+    model.rows[0].law = [(0, 1.0), (0.5, 3.0), (1, 1.0)]
+    model.section = geometry.G2
+    spec = model.specs()[0]
+
+    assert geometry.is_law(spec) and spec[1].section == geometry.G2
+    report = model.check(isolation.NEVER)
+    assert report.ok, report.text()
+    assert "surface_built" in report.text()
+    assert "Before that" not in report.text()  # only skipped strategies came first

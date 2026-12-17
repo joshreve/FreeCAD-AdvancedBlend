@@ -51,6 +51,8 @@ def score(name, mode):
 def _outcome(mode, result):
     detail = result["detail"]
     if "faults" not in result:  # nothing was produced
+        if detail == "not expressible":
+            return "n/a"
         return "failed" if mode == "stock" else detail
     if result["faults"]:
         return "SILENTLY-INVALID" if mode == "stock" else "RETURNED-INVALID"
@@ -83,6 +85,8 @@ def summary(rows):
             lambda s, o: bad(s) and not o.startswith("valid") and o != "RETURNED-INVALID"),
         "bad stock results rescued": count(lambda s, o: bad(s) and o.startswith("valid")),
         "stock failures rescued": count(lambda s, o: s == "failed" and o.startswith("valid")),
+        "beyond stock, built": count(lambda s, o: s == "n/a" and o.startswith("valid")),
+        "beyond stock, refused": count(lambda s, o: s == "n/a" and not o.startswith("valid")),
         "false refusals": count(lambda s, o: s == "valid" and not o.startswith("valid")),
         "returned invalid": count(lambda s, o: o == "RETURNED-INVALID"),
         "crashed": count(lambda s, o: o in (CRASH, TIMED_OUT)),

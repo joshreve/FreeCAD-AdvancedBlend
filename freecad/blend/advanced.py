@@ -16,6 +16,7 @@ stored in the file: the geometry survives, it just stops being parametric.
 from freecad.blend import geometry
 
 TYPE = "Blend::AdvancedBlend"
+SECTIONS = ["Circular", "Smooth (G2)"]
 SAMPLES = 5
 
 
@@ -26,6 +27,9 @@ def create(doc, base, specs, attempts=None, name="Blend"):
     obj.Edges = (base, [_edge_name(base.Shape, spec[0]) for spec in specs])
     obj.Radii = [geometry.radii(spec)[0] for spec in specs]
     obj.EndRadii = [geometry.radii(spec)[1] for spec in specs]
+    obj.Laws = [spec[1].format() if geometry.is_law(spec) else "" for spec in specs]
+    if any(geometry.is_law(spec) and spec[1].section == geometry.G2 for spec in specs):
+        obj.Section = SECTIONS[1]
     if attempts:
         obj.Strategy = attempts[-1].name
     _attach_view(obj)
@@ -70,6 +74,14 @@ class AdvancedBlend:
         add("App::PropertyFloatList", "Radii", "Radius per edge, at its start")
         add("App::PropertyFloatList", "EndRadii",
             "Radius per edge, at its end; equal to Radii for a constant blend")
+        add("App::PropertyStringList", "Laws",
+            "Radius law per edge, as t:radius pairs (\"0:1, 0.5:3, 1:1\"); "
+            "empty uses Radii and EndRadii")
+        if "Section" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyEnumeration", "Section", "Blend",
+                            "Cross-section: a rolling ball, or curvature-continuous (G2)")
+            obj.Section = SECTIONS
+            obj.Section = SECTIONS[0]
         add("App::PropertyString", "Strategy",
             "Strategy that built the last result; tried first next time", 1)
         add("App::PropertyString", "Diagnostics", "What happened on the last recompute", 1)
@@ -119,11 +131,21 @@ def _link(obj):
 def _specs(obj, edges):
     radii = list(obj.Radii)
     ends = list(obj.EndRadii) or radii
+    laws = list(getattr(obj, "Laws", []))
+    section = geometry.G2 if getattr(obj, "Section", SECTIONS[0]) == SECTIONS[1] \
+        else geometry.CIRCULAR
     specs = []
     for (index, edge) in edges:
         r1 = radii[index] if index < len(radii) else radii[-1]
         r2 = ends[index] if index < len(ends) else r1
-        specs.append((edge, r1) if abs(r1 - r2) < 1e-12 else (edge, r1, r2))
+        text = laws[index] if index < len(laws) else ""
+        law = geometry.Law.parse(text, section)
+        if law is None and section == geometry.G2:
+            law = geometry.Law([(0.0, r1), (1.0, r2)], section)
+        if law is not None:
+            specs.append((edge, law))
+        else:
+            specs.append((edge, r1) if abs(r1 - r2) < 1e-12 else (edge, r1, r2))
     return specs
 
 

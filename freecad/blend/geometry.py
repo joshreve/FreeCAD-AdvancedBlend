@@ -1,9 +1,113 @@
 """Small geometric helpers shared by the solver, pre-flight and validation.
 
-A *spec* is ``(edge, radius)`` or ``(edge, r1, r2)``: a constant fillet, or a
-linear taper from ``r1`` at the edge's start to ``r2`` at its end.
+A *spec* is ``(edge, radius)``, ``(edge, r1, r2)`` or ``(edge, Law)``: a
+constant fillet, a linear taper from ``r1`` at the edge's start to ``r2`` at its
+end, or a radius law with any number of points and a choice of cross-section.
+OCCT builds the first two; a Law is built from surfaces (``surface.py``).
 """
 import math
+
+CIRCULAR = "circular"
+G2 = "g2"
+
+
+class Law:
+    """A radius that varies along an edge, smoothly through given points.
+
+    ``points`` are ``(t, radius)`` with ``t`` from 0 at the edge's start to 1
+    at its end. Between them the radius follows a monotone cubic (it never
+    overshoots the points). ``section`` is ``CIRCULAR``, a rolling ball, or
+    ``G2``, which meets each face with matching curvature as well as tangent.
+    """
+
+    def __init__(self, points, section=CIRCULAR):
+        points = sorted((float(t), float(r)) for t, r in points)
+        if not points:
+            raise ValueError("a radius law needs at least one point")
+        if len(points) == 1:
+            points = [(0.0, points[0][1]), (1.0, points[0][1])]
+        if points[0][0] > 0:
+            points.insert(0, (0.0, points[0][1]))
+        if points[-1][0] < 1:
+            points.append((1.0, points[-1][1]))
+        if section not in (CIRCULAR, G2):
+            raise ValueError("section must be %r or %r" % (CIRCULAR, G2))
+        self.points = points
+        self.section = section
+
+    def __repr__(self):
+        return "Law(%r, %r)" % (self.points, self.section)
+
+    def __eq__(self, other):
+        return (isinstance(other, Law) and self.points == other.points
+                and self.section == other.section)
+
+    def __hash__(self):
+        return hash((tuple(self.points), self.section))
+
+    @property
+    def largest(self):
+        return max(r for _, r in self.points)
+
+    @property
+    def smallest(self):
+        return min(r for _, r in self.points)
+
+    def at(self, t):
+        """The radius at ``t`` (Fritsch-Carlson monotone cubic)."""
+        xs = [p[0] for p in self.points]
+        ys = [p[1] for p in self.points]
+        t = min(max(t, xs[0]), xs[-1])
+        k = 0
+        while k < len(xs) - 2 and t > xs[k + 1]:
+            k += 1
+        slopes = self._slopes(xs, ys)
+        h = xs[k + 1] - xs[k]
+        if h <= 0:
+            return ys[k]
+        s = (t - xs[k]) / h
+        h00 = 2 * s ** 3 - 3 * s ** 2 + 1
+        h10 = s ** 3 - 2 * s ** 2 + s
+        h01 = -2 * s ** 3 + 3 * s ** 2
+        h11 = s ** 3 - s ** 2
+        return h00 * ys[k] + h10 * h * slopes[k] + h01 * ys[k + 1] + h11 * h * slopes[k + 1]
+
+    @staticmethod
+    def _slopes(xs, ys):
+        n = len(xs)
+        secants = [(ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]) if xs[i + 1] > xs[i] else 0.0
+                   for i in range(n - 1)]
+        slopes = [secants[0]] + [
+            0.0 if secants[i - 1] * secants[i] <= 0 else (secants[i - 1] + secants[i]) / 2
+            for i in range(1, n - 1)] + [secants[-1]]
+        for i in range(n - 1):
+            if secants[i] == 0:
+                slopes[i] = slopes[i + 1] = 0.0
+                continue
+            a, b = slopes[i] / secants[i], slopes[i + 1] / secants[i]
+            if a * a + b * b > 9:
+                tau = 3 / math.sqrt(a * a + b * b)
+                slopes[i], slopes[i + 1] = tau * a * secants[i], tau * b * secants[i]
+        return slopes
+
+    @classmethod
+    def parse(cls, text, section=CIRCULAR):
+        """``"0:1, 0.5:3, 1:1"`` -> Law. Empty text -> None."""
+        text = (text or "").strip()
+        if not text:
+            return None
+        points = []
+        for item in text.replace(";", ",").split(","):
+            t, _, r = item.strip().partition(":")
+            points.append((float(t), float(r)))
+        return cls(points, section)
+
+    def format(self):
+        return ", ".join("%g:%g" % (t, r) for t, r in self.points)
+
+
+def is_law(spec):
+    return len(spec) == 2 and isinstance(spec[1], Law)
 
 #: Edges shorter than this are degenerate (a cone's apex, a sphere's pole).
 DEGENERATE = 1e-7
@@ -13,18 +117,20 @@ TANGENT_ANGLE = math.radians(1.0)
 
 
 def radii(spec):
-    """``(r1, r2)`` for a spec; equal for a constant fillet."""
+    """``(r1, r2)`` for a spec: its radius at the start and at the end."""
+    if is_law(spec):
+        return spec[1].at(0.0), spec[1].at(1.0)
     if len(spec) == 2:
         return spec[1], spec[1]
     return spec[1], spec[2]
 
 
 def largest(spec):
-    return max(radii(spec))
+    return spec[1].largest if is_law(spec) else max(radii(spec))
 
 
 def smallest(spec):
-    return min(radii(spec))
+    return spec[1].smallest if is_law(spec) else min(radii(spec))
 
 
 def is_degenerate(edge):

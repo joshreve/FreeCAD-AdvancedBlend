@@ -120,6 +120,8 @@ def solve(shape, specs, strategies=None, preflight=True, timeout=TIMEOUT, extra_
 
     indices = [_index(shape, spec[0]) for spec in specs]
     radii = [list(geometry.radii(spec)) for spec in specs]
+    laws = [[spec[1].points, spec[1].section] if geometry.is_law(spec) else None
+            for spec in specs]
     remaining = [_strategy_name(s) for s in strategies]
     attempts = []
 
@@ -130,7 +132,7 @@ def solve(shape, specs, strategies=None, preflight=True, timeout=TIMEOUT, extra_
             result_path = os.path.join(folder, "result-%d.brep" % len(attempts))
             job = {
                 "source": source, "result": result_path, "edges": indices,
-                "radii": radii, "strategies": remaining,
+                "radii": radii, "laws": laws, "strategies": remaining,
             }
             paths = [_ROOT, *extra_paths, *_freecad_paths()]
             winner, crashed_on = _run_worker(job, paths, timeout, attempts)

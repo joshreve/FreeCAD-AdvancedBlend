@@ -51,6 +51,8 @@ freecad/blend/
                   edges by PropertyLinkSub plus fingerprints for split edges.
   panel.py        The task panel: Qt-free Model + Report, thin TaskPanel.
   viewproviders.py  AdvancedBlend's icon, tree child, double-click to edit.
+  surface.py      Surface-built blends (B2): radius laws and G2 sections from
+                  lofted cross-sections; the surface_built strategy.
   isolation.py    Crash isolation: solve in a worker process (_worker.py) over
                   BREP; a crash fails one strategy and a fresh worker goes on.
 corpus/           B0 benchmark. Built BEFORE the tool, on purpose.
@@ -168,7 +170,7 @@ surface-built path cannot serve the case acceptably.
 ## Tests
 
 `.venv-263/Scripts/python -m pytest tests -q` (26.3, primary) and
-`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **48 passing on both.**
+`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **61 passing on both.**
 `test_strategies.py::test_solver_never_returns_an_invalid_shape` sweeps the whole
 corpus and is the invariant that matters most.
 
@@ -218,9 +220,36 @@ restored, smooth-run selection (8 edges), isolation from the GUI.
 **An isolated solve takes about 6 s from the GUI** (2-3 s headless): the
 worker's FreeCAD start-up. Auto mode only pays it near the limit.
 
+## Surface-built blends (B2)
+
+A spec may be `(edge, Law)`: `geometry.Law(points, section)` is a radius through
+any number of `(t, r)` points (monotone cubic, no overshoot) with a `circular`
+or `g2` cross-section. OCCT's strategies skip laws (`strategies.applicable`);
+`surface.surface_built`, last in `ORDER`, builds them.
+
+Construction: at stations along the edge, a closed profile across it (edge
+point, the two tangent points, the blend curve between) is lofted into the
+*corner wedge*, which is cut away (convex) or fused on (concave), then
+`removeSplitter`. G2: a quintic Bezier with three poles on each face's line,
+so curvature is 0 where it meets each face (tested with `curvatureAt`), set
+back 1.25x a circular one. Circular + constant reproduces OCCT's fillet volume
+to 1e-3 on box (convex), pocket floor and L-bracket (concave) and a 36-degree
+star point.
+
+Convex or concave: **not** by probing along the bisector, which is material
+behind and air in front for both. Step out of one face and back past the
+other: air for convex, material for concave.
+
+Scope: straight edges between two planar faces, edges that do not meet each
+other. Out of scope is quiet for ordinary fillets and loud for laws ("needs ...
+(edge 1 is not straight)"). Corpus: 4 beyond-stock cases built, 2 refused with
+that reason (a law on a circle, laws meeting at a corner), stock scored n/a.
+
+AdvancedBlend has `Laws` (a "t:r, t:r" string per edge) and `Section`; the
+panel has a Law column and a Cross-section choice. Probed in the GUI.
+
 ## Next
 
-B1 is done except a GUI path for linear variable radius beyond the panel's end
-radius column, which is all it needs. B2: surface-built blends for what OCCT's
-fillet refuses (face-to-face, corner patches, multi-point radius, G2), gated by
-the same validator.
+B2, remaining: corner patches where blended edges meet (`Surface::Filling` /
+`BRepOffsetAPI.MakeFilling` with G1 to the neighbours), curved edges and faces,
+and face-to-face blends.

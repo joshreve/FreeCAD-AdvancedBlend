@@ -311,6 +311,26 @@ def _growing(start, step):
     return radius
 
 
+def _law(points, section="circular"):
+    """A radius law for every edge of a case: beyond what Part::Fillet expresses."""
+    def radius(_index, _edge):
+        from freecad.blend.geometry import Law
+        return Law(points, section)
+    return radius
+
+
+def FRONT_LEFT_UPRIGHT(shape):
+    """The upright edge at the box's origin corner."""
+    return [e for e in VERTICAL_EDGES(shape)
+            if abs(e.BoundBox.XMin) < 1e-6 and abs(e.BoundBox.YMin) < 1e-6]
+
+
+def L_INSIDE_UPRIGHT(shape):
+    """The concave upright edge in the crook of the L."""
+    return [e for e in VERTICAL_EDGES(shape)
+            if abs(e.BoundBox.XMin - 10) < 1e-6 and abs(e.BoundBox.YMin - 10) < 1e-6]
+
+
 # --- The corpus --------------------------------------------------------------
 
 CASES = [
@@ -422,6 +442,23 @@ CASES = [
          "The same chain at a radius under the corner radius."),
     Case("rounded-slab-top-growing", lambda: _rounded_slab(), TOP_EDGES, _growing(1.0, 0.25),
          "A tangent chain with a different radius on every edge."),
+
+    # Beyond stock: radius laws and G2 sections (surface-built)
+    Case("law-bulge", _box(20, 10, 10), FRONT_LEFT_UPRIGHT,
+         _law([(0, 1), (0.5, 3), (1, 1)]),
+         "A radius law through three points: 1, 3, 1."),
+    Case("law-ramp-concave", lambda: _pocket(), lambda s: _flat_at(5)(s)[:1],
+         _law([(0, 0.5), (0.3, 1), (1, 3)]),
+         "A rising law on one concave pocket-floor edge."),
+    Case("g2-constant", _box(20, 10, 10), FRONT_LEFT_UPRIGHT, _law([(0, 2)], "g2"),
+         "A curvature-continuous section at a constant size."),
+    Case("g2-law-l-bracket", _l_bracket(), L_INSIDE_UPRIGHT,
+         _law([(0, 2), (0.5, 4), (1, 2)], "g2"),
+         "G2 with a law in the crook of an L."),
+    Case("law-on-a-circle", _cylinder(), lambda s: CIRCLES_AT(20)(s), _law([(0, 1), (1, 2)]),
+         "A law on a circular edge: out of the surface builder's scope yet."),
+    Case("law-at-a-corner", _box(), CORNER_EDGES, _law([(0, 1), (1, 2)]),
+         "Laws on three edges meeting at a corner: needs a corner patch."),
 
     # Upstream repros
     Case("sewn-half-cylinders", _sewn_half_cylinders(0.0), SEWN_SEAM, 75.0,

@@ -85,3 +85,15 @@ def test_auto_isolates_only_risky_requests(monkeypatch):
     isolation.choose(box, [(e, 1.0) for e in box.Edges], isolation.ALWAYS)
     isolation.choose(box, [(e, 4.5) for e in box.Edges], isolation.NEVER)
     assert calls == ["here", "worker", "worker", "here"]
+
+
+def test_a_radius_law_crosses_to_the_worker():
+    from freecad.blend import isolation
+    from freecad.blend.geometry import G2, Law
+
+    box = _box()
+    law = Law([(0, 1.0), (0.5, 2.5), (1, 1.0)], G2)
+    result, attempts = isolation.solve(box, [(box.Edges[0], law)])
+
+    assert result is not None, attempts
+    assert attempts[-1].name == "surface_built"

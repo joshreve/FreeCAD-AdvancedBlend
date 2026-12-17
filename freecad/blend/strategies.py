@@ -14,7 +14,7 @@ Two rules are non-negotiable, both learned from upstream crash reports:
 * **Never trust the success flag.** Every candidate goes through ``validate``.
 """
 
-from freecad.blend import feasibility, geometry
+from freecad.blend import feasibility, geometry, surface
 from freecad.blend import validate as validation
 
 
@@ -194,7 +194,15 @@ ORDER = (
     defer_equal_adjacent,
     pre_healed,
     smallest_first,
+    surface.surface_built,
 )
+
+
+def applicable(strategy, specs):
+    """OCCT's fillet cannot express a radius law or a G2 section."""
+    if any(geometry.is_law(spec) for spec in specs):
+        return getattr(strategy, "builds_laws", False)
+    return True
 
 
 def solve(shape, specs, strategies=ORDER, preflight=True):
@@ -215,6 +223,9 @@ def solve(shape, specs, strategies=ORDER, preflight=True):
             return None, [Attempt("preflight", verdict=verdict)]
 
     for strategy in strategies:
+        if not applicable(strategy, specs):
+            attempts.append(Attempt(strategy.__name__, error="not applicable"))
+            continue
         try:
             candidate = strategy(shape, specs)
         except Exception as exc:
@@ -244,7 +255,8 @@ def explain(attempts):
     if head.name == "preflight":
         return "Refused before building: " + "; ".join(head.verdict.reasons)
 
-    lines = ["Tried %d strategies, none produced a valid solid:" % len(attempts)]
-    for attempt in attempts:
+    tried = [a for a in attempts if a.detail != "not applicable"] or attempts
+    lines = ["Tried %d strategies, none produced a valid solid:" % len(tried)]
+    for attempt in tried:
         lines.append("  - %s: %s" % (attempt.name, attempt.detail))
     return "\n".join(lines)

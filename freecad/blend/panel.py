@@ -13,12 +13,23 @@ class Row:
         self.edge = edge
         self.radius = radius
         self.end = end  # None: constant
+        self.law = None  # a geometry.Law's points, or None
+
+    def spec(self, section=geometry.CIRCULAR):
+        if self.law:
+            return (self.edge, geometry.Law(self.law, section))
+        end = self.radius if self.end is None else self.end
+        if section == geometry.G2:
+            return (self.edge, geometry.Law([(0.0, self.radius), (1.0, end)], section))
+        if abs(end - self.radius) < 1e-12:
+            return (self.edge, self.radius)
+        return (self.edge, self.radius, end)
 
     @property
-    def spec(self):
-        if self.end is None or abs(self.end - self.radius) < 1e-12:
-            return (self.edge, self.radius)
-        return (self.edge, self.radius, self.end)
+    def largest(self):
+        if self.law:
+            return max(r for _, r in self.law)
+        return max(self.radius, self.end or 0)
 
 
 class Model:
@@ -26,6 +37,7 @@ class Model:
 
     def __init__(self, base, names, radius=1.0):
         self.base = base
+        self.section = geometry.CIRCULAR
         self.rows = []
         for name in names:
             self.add(name, radius)
@@ -61,6 +73,7 @@ class Model:
         for row in self.rows:
             row.radius = radius
             row.end = None
+            row.law = None
 
     def add_chains(self):
         """Extend every row to its whole tangent chain. Returns the names added."""
@@ -70,11 +83,12 @@ class Model:
                 name = self._name(edge)
                 if self.add(name, row.radius):
                     self.rows[-1].end = row.end
+                    self.rows[-1].law = row.law
                     added.append(name)
         return added
 
     def specs(self):
-        return [row.spec for row in self.rows]
+        return [row.spec(self.section) for row in self.rows]
 
     def limits(self):
         """Pre-flight's largest radius for each row, edges taken together."""
@@ -120,10 +134,10 @@ class Report:
         if self.ok:
             last = self.attempts[-1]
             lines = ["Works: a valid solid, built with '%s'." % last.name]
-            if len(self.attempts) > 1:
-                lines.append("Before that:")
-                lines += ["  %s: %s" % (a.name, a.detail) for a in self.attempts[:-1]
-                          if a.detail != "not applicable"]
+            earlier = ["  %s: %s" % (a.name, a.detail) for a in self.attempts[:-1]
+                       if a.detail != "not applicable"]
+            if earlier:
+                lines += ["Before that:"] + earlier
             for warning in last.verdict.metrics.get("warnings", []):
                 lines.append("Close to the limit: " + warning["reason"])
             return "\n".join(lines)
@@ -155,7 +169,9 @@ def _number(name):
 class TaskPanel:
     """Qt face of the model. Created only with the GUI up."""
 
-    COLUMNS = ("Edge", "Radius", "End radius", "Up to")
+    COLUMNS = ("Edge", "Radius", "End radius", "Law (t:radius, ...)", "Up to")
+    SECTIONS = ((geometry.CIRCULAR, "Circular (rolling ball)"),
+                (geometry.G2, "Smooth (G2, curvature-continuous)"))
 
     def __init__(self, model, blend=None):
         from PySide import QtWidgets
@@ -175,6 +191,17 @@ class TaskPanel:
         self.all.setValue(model.rows[0].radius if model.rows else 1.0)
         self.all.valueChanged.connect(self._set_all)
         row.addWidget(self.all)
+        layout.addLayout(row)
+
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel("Cross-section:"))
+        self.section = QtWidgets.QComboBox()
+        self.section.setObjectName("BlendSection")
+        for key, label in self.SECTIONS:
+            self.section.addItem(label, key)
+        self.section.setCurrentIndex(1 if model.section == geometry.G2 else 0)
+        self.section.currentIndexChanged.connect(self._set_section)
+        row.addWidget(self.section)
         layout.addLayout(row)
 
         self.table = QtWidgets.QTableWidget(0, len(self.COLUMNS))
@@ -228,24 +255,34 @@ class TaskPanel:
         limits = self.model.limits()
         self.table.setRowCount(len(self.model.rows))
         for i, (row, limit) in enumerate(zip(self.model.rows, limits, strict=True)):
+            law = geometry.Law(row.law).format() if row.law else ""
             cells = (row.name, "%.3f" % row.radius,
-                     "" if row.end is None else "%.3f" % row.end,
+                     "" if row.end is None else "%.3f" % row.end, law,
                      "%.3f" % limit)
             for column, text in enumerate(cells):
                 item = QtWidgets.QTableWidgetItem(text)
-                if column in (0, 3):
+                if column in (0, 4):
                     item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEditable)
-                if column == 3 and max(row.radius, row.end or 0) > limit:
+                if column == 4 and row.largest > limit:
                     item.setForeground(QtCore.Qt.red)
                 self.table.setItem(i, column, item)
         self.table.resizeColumnsToContents()
         self._filling = False
 
     def _edited(self, i, column):
-        if self._filling or column not in (1, 2):
+        if self._filling or column not in (1, 2, 3):
             return
         text = self.table.item(i, column).text().strip()
         row = self.model.rows[i]
+        if column == 3:
+            try:
+                law = geometry.Law.parse(text)
+            except ValueError:
+                self.status.setPlainText("A law is t:radius pairs, like 0:1, 0.5:3, 1:1.")
+                law = None
+            row.law = law.points if law else None
+            self._fill()
+            return
         try:
             value = float(text) if text else None
         except ValueError:
@@ -255,6 +292,9 @@ class TaskPanel:
         elif column == 2:
             row.end = value if value is None or value > 0 else None
         self._fill()
+
+    def _set_section(self, index):
+        self.model.section = self.section.itemData(index)
 
     def _set_all(self, value):
         self.model.set_all(value)
@@ -329,6 +369,10 @@ class TaskPanel:
             self.blend.Radii = [row.radius for row in self.model.rows]
             self.blend.EndRadii = [row.end if row.end is not None else row.radius
                                    for row in self.model.rows]
+            self.blend.Laws = [geometry.Law(row.law).format() if row.law else ""
+                               for row in self.model.rows]
+            self.blend.Section = "Smooth (G2)" if self.model.section == geometry.G2 \
+                else "Circular"
             doc.recompute()
         doc.commitTransaction()
         self._close()
@@ -361,11 +405,16 @@ def edit(blend):
     base, names = blend.Edges
     model = Model(base, [n for n in names if not n.startswith("?")])
     ends = list(blend.EndRadii)
+    laws = list(getattr(blend, "Laws", []))
+    model.section = geometry.G2 if getattr(blend, "Section", "") == "Smooth (G2)" \
+        else geometry.CIRCULAR
     for i, row in enumerate(model.rows):
         if i < len(blend.Radii):
             row.radius = blend.Radii[i]
         if i < len(ends) and abs(ends[i] - row.radius) > 1e-12:
             row.end = ends[i]
+        law = geometry.Law.parse(laws[i]) if i < len(laws) else None
+        row.law = law.points if law else None
     panel = TaskPanel(model, blend)
     FreeCADGui.Control.showDialog(panel)
     return panel

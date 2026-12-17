@@ -40,19 +40,29 @@ def main():
     import json
     import Part
 
-    from freecad.blend import validate
+    from freecad.blend import strategies, validate
+    from freecad.blend.geometry import Law
 
     job = json.loads(raw)
     shape = Part.Shape()
     shape.importBrep(job["source"])
     edges = shape.Edges
-    specs = [(edges[i], r1, r2) if r1 != r2 else (edges[i], r1)
-             for i, (r1, r2) in zip(job["edges"], job["radii"], strict=True)]
+    laws = job.get("laws") or [None] * len(job["edges"])
+    specs = []
+    for i, (r1, r2), law in zip(job["edges"], job["radii"], laws, strict=True):
+        if law is not None:
+            specs.append((edges[i], Law(law[0], law[1])))
+        else:
+            specs.append((edges[i], r1, r2) if r1 != r2 else (edges[i], r1))
 
     for name in job["strategies"]:
         print("START " + name, flush=True)
+        strategy = _resolve(name)
+        if not strategies.applicable(strategy, specs):
+            print("FAIL %s not applicable" % name, flush=True)
+            continue
         try:
-            candidate = _resolve(name)(shape, specs)
+            candidate = strategy(shape, specs)
         except Exception as exc:
             print("FAIL %s %s" % (name, str(exc).replace("\n", " ")), flush=True)
             continue

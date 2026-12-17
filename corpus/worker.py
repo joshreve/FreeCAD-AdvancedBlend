@@ -17,7 +17,10 @@ def stock(shape, specs):
     Up-to-date with an invalid shape.
     """
     import FreeCAD
+    from freecad.blend import geometry
 
+    if any(geometry.is_law(spec) for spec in specs):
+        return None, "not expressible"
     doc = FreeCAD.newDocument("corpus")
     try:
         base = doc.addObject("Part::Feature", "Base")
@@ -49,7 +52,8 @@ def ours(shape, specs):
         return result, attempts[-1].name
     if attempts and attempts[0].name == "preflight":
         return None, "refused up front"
-    return None, "refused after %d tries" % len(attempts)
+    tried = [a for a in attempts if a.detail != "not applicable"]
+    return None, "refused after %d tr%s" % (len(tried), "y" if len(tried) == 1 else "ies")
 
 
 def main(name, mode):

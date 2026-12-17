@@ -145,3 +145,22 @@ def test_survives_a_plain_freecad_without_this_addon(doc, tmp_path, run_isolated
     _, saved, valid = line.split()
     assert float(saved) == pytest.approx(volume)
     assert valid == "True"
+
+
+def test_a_radius_law_with_a_g2_section_is_parametric(doc):
+    from freecad.blend import advanced
+    from freecad.blend.geometry import G2, Law
+
+    cut, _ = _cut_box(doc)
+    edge = _front_top(cut.Shape)[0]
+    blend = advanced.create(doc, cut, [(edge, Law([(0, 1), (0.5, 3), (1, 1)], G2))])
+
+    assert "Invalid" not in blend.State, blend.Diagnostics
+    assert blend.Section == "Smooth (G2)"
+    assert blend.Laws == ["0:1, 0.5:3, 1:1"]
+    assert blend.Strategy == "surface_built"
+    first = blend.Shape.Volume
+
+    blend.Laws = ["0:1, 0.5:2, 1:1"]
+    doc.recompute()
+    assert blend.Shape.Volume > first  # a smaller bulge removes less
