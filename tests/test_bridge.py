@@ -265,3 +265,14 @@ def test_a_failed_check_does_not_wait_for_the_suggestions(doc):
         time.sleep(0.05)
     assert "full-round" in [s.key for s in report.suggestions]
     assert "Instead, you could" in report.text()
+
+
+def test_removing_a_sliver_carries_the_blends_that_moved_with_it():
+    from corpus import oracle
+    from freecad.blend import bridge
+
+    shape, specs = _case("step-sliver-all-edges")
+    offer = next(s for s in bridge.suggest(shape, specs) if s.key == "sliver")
+    assert "moved with the face" in offer.text
+    assert "4 blends on it left out" in offer.text  # the step's own edges
+    assert oracle.faults(offer.shape) == []

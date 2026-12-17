@@ -545,24 +545,76 @@ def suggest_without_sliver(shape, specs, found):
                 moved, lost = _located(suppressed, specs)
                 if not moved:
                     continue
-                try:
-                    result = _inner_solve(suppressed, moved)
-                except RuntimeError:
+                carried, origins, lost = _carry_over(suppressed, moved, lost, size * 2 + 1e-6)
+                built = None
+                for attempt in ([*moved, *carried], moved) if carried else (moved,):
+                    try:
+                        result = _inner_solve(suppressed, attempt)
+                    except RuntimeError:
+                        continue
+                    if _valid(result, shape, attempt):
+                        built = (result, attempt)
+                        break
+                if built is None:
                     continue
-                if not _valid(result, shape, moved):
-                    continue
+                result, attempt = built
+                if len(attempt) == len(moved):
+                    lost = lost + origins  # carried over, but that did not build
+                    carried = []
                 if best is None or len(lost) < len(best[1]):
-                    best = (result, lost, moved)
+                    best = (result, lost, attempt, len(carried))
         if best is not None:
-            result, lost, moved = best
-            note = "" if not lost else "; %d blend%s on it left out" % (
-                len(lost), "s" * (len(lost) > 1))
+            result, lost, moved, carried = best
+            notes = []
+            if carried:
+                notes.append("%d blend%s moved with the face" % (carried, "s" * (carried > 1)))
+            if lost:
+                notes.append("%d blend%s on it left out" % (len(lost), "s" * (len(lost) > 1)))
+            note = "".join("; " + n for n in notes)
             out.append(Suggestion("R1", "Remove the %.3g mm sliver, then blend%s" % (size, note),
                                   shape=result, specs=moved, key="sliver",
                                   edges=[i for i, spec in enumerate(specs)
                                          if not any(spec is x for x in lost)]))
             break
     return out
+
+
+def _carry_over(shape, moved, lost, reach):
+    """Blends whose edge moved when the sliver closed up: put each on the edge
+    now lying alongside where it was (within ``reach``, parallel, overlapping).
+
+    Returns ``(new_specs, their_old_specs, still_lost)``. An edge already blended (it ran on into a
+    neighbour's) counts as carried with nothing to add; an edge of the sliver
+    itself has nowhere to go, and stays lost.
+    """
+    pairs, still = [], []
+    for spec in lost:
+        edge = spec[0]
+        if edge.Curve.TypeId != "Part::GeomLine":
+            still.append(spec)
+            continue
+        direction = edge.Curve.Direction
+        middle = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)
+        import Part
+
+        probe = Part.Vertex(middle)
+        target = None
+        for candidate in shape.Edges:
+            if candidate.Curve.TypeId != "Part::GeomLine":
+                continue
+            if abs(abs(candidate.Curve.Direction.dot(direction)) - 1) > 1e-9:
+                continue
+            if candidate.distToShape(probe)[0] <= reach:
+                target = candidate
+                break
+        if target is None:
+            still.append(spec)
+        elif any(target.isSame(m[0]) for m in moved) or \
+                any(target.isSame(p[1][0]) for p in pairs):
+            continue  # already blended
+        else:
+            pairs.append((spec, (target, *spec[1:])))
+    return [new for _old, new in pairs], [old for old, _new in pairs], still
 
 
 def _fitted(spec, item):
