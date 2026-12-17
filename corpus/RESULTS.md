@@ -6,19 +6,19 @@ Stock is a `Part::Fillet` feature; both columns are judged by
 
 | | |
 |---|---|
-| cases | 77 |
-| stock silently invalid | 11 |
+| cases | 78 |
+| stock silently invalid | 12 |
 | stock crashed | 1 |
 | stock failed loudly | 16 |
-| bad stock results caught | 10 |
+| bad stock results caught | 11 |
 | bad stock results rescued | 2 |
 | stock failures rescued | 4 |
 | beyond stock, built | 5 |
 | beyond stock, refused | 2 |
 | false refusals | 0 |
-| overflow cases | 26 |
+| overflow cases | 27 |
 | overflow rescued | 5 |
-| overflow offered a suggestion | 19 |
+| overflow offered a suggestion | 20 |
 | wrong treatment | 0 |
 | returned invalid | 0 |
 | suggested invalid | 0 |
@@ -44,7 +44,7 @@ rib-root                           valid               valid (all_at_once)
 rib-root-meets-plate-edge          failed              refused after 5 tries
 rib-top                            SILENTLY-INVALID    suggested (R4, R5)
 shell-rim                          valid               valid (all_at_once)
-shell-rim-oversized                failed              suggested (R4, R5)
+shell-rim-oversized                failed              suggested (R5)
 shell-outer                        valid               valid (all_at_once)
 shell-outer-through-wall           SILENTLY-INVALID    suggested (R5)
 shell-outer-oversized              SILENTLY-INVALID    suggested (R5)
@@ -95,6 +95,7 @@ hole-near-corner                   SILENTLY-INVALID    valid (bridge_r1)
 step-0.2                           failed              suggested (R1)
 wall-foot-oversized                failed              valid (bridge_r3)
 pocket-one-floor-edge-oversized    failed              valid (bridge_r3)
+tapered-rib-top                    SILENTLY-INVALID    suggested (R4, R5)
 rib-top-2mm                        SILENTLY-INVALID    suggested (R4, R5)
 slot-floor-overlap                 failed              suggested (R4, R5)
 plate-front-overlap                failed              suggested (R4, R5)

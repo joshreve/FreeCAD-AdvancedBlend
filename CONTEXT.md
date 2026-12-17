@@ -353,8 +353,11 @@ difference farther than 2.2 r from the requested edges.
 **Suggestions** (`bridge.suggest`) are validated but never built by the solver:
 R1 partial (the feature's own edges left out), sliver removal (the sliver plus a
 neighbour suppressed; edges found with `locate(extended=True)`, since they get
-longer), R4 full round (parallel walls square to a narrow face: corner strips
-less a half-width cylinder, cut or fused), R5 fit (per-station
+longer; a lost edge with a parallel edge now within two sliver widths is
+carried there, so only the step's own edges are left out), R4 full round (the
+circle tangent to the narrow face and both flat walls, from four linear
+equations, so slanted and tapered walls too; corner quadrilaterals less that
+circle, extruded along the parallel edges, cut or fused), R5 fit (per-station
 `min(asked, 0.97 fit)` as a law, a plain radius, or a scale found by bisection
 when nothing could be measured). The panel lists them; Preview ghosts what each
 changes in the scene graph (no document object); Apply rewrites the radii (R5)

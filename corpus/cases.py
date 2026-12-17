@@ -217,6 +217,15 @@ def _ribbed_plate():
         Part.makeBox(1, 30, 10, _v(14.5, 0, 3))).removeSplitter()
 
 
+def _tapered_rib():
+    """The ribbed plate's rib with draft: 2 mm at its root, 1 mm at its top."""
+    import Part
+    section = Part.makePolygon([_v(14, 0, 3), _v(16, 0, 3), _v(15.5, 0, 10),
+                                _v(14.5, 0, 10), _v(14, 0, 3)])
+    rib = Part.Face(section).extrude(_v(0, 30, 0))
+    return Part.makeBox(30, 30, 3).fuse(rib).removeSplitter()
+
+
 def _pipe_cross():
     import Part
     a = Part.makeCylinder(5, 30, _v(-15, 0, 0), _v(1, 0, 0))
@@ -616,6 +625,10 @@ CASES = [
          lambda s: _flat_at(5)(s)[:1], 5.5,
          "One pocket floor edge, taller than the 5 mm wall.",
          overflow="D2", accepts=("R2", "R3", "R5")),
+    Case("tapered-rib-top", lambda: _tapered_rib(), TOP_EDGES, 0.6,
+         "Both top edges of a rib with draft, 1 mm across the top, at 0.6: the "
+         "fillets overlap, and the walls are not square to the top.",
+         overflow="D3", accepts=('R4', 'R5')),
     Case("rib-top-2mm", _wall_on_plate(2.0, 8.0), TOP_EDGES, 1.2,
          "Both top edges of a 2 mm rib at 1.2: they overlap.",
          overflow="D3", accepts=("R4", "R5")),

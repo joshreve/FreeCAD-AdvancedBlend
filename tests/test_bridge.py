@@ -276,3 +276,24 @@ def test_removing_a_sliver_carries_the_blends_that_moved_with_it():
     assert "moved with the face" in offer.text
     assert "4 blends on it left out" in offer.text  # the step's own edges
     assert oracle.faults(offer.shape) == []
+
+
+def test_a_full_round_on_a_tapered_rib_is_tangent_to_its_slanted_walls():
+    from corpus import oracle
+    from freecad.blend import bridge
+
+    shape, specs = _case("tapered-rib-top")
+    offer = next(s for s in bridge.suggest(shape, specs) if s.recipe == "R4")
+    assert oracle.faults(offer.shape) == []
+    rounds = [f for f in offer.shape.Faces if f.Surface.TypeId == "Part::GeomCylinder"]
+    radius = rounds[0].Surface.Radius
+    assert radius > 0.5  # more than half the top: the walls splay below it
+    assert "radius %.3g" % radius in offer.text
+    for wall in [f for f in offer.shape.Faces if f.Surface.TypeId == "Part::GeomPlane"
+                 and abs(f.normalAt(0, 0).z) < 0.999 and abs(f.normalAt(0, 0).x) > 0.9]:
+        for edge in wall.Edges:
+            if any(edge.isSame(e) for e in rounds[0].Edges):  # where they meet
+                middle = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)
+                n1 = wall.normalAt(*wall.Surface.parameter(middle))
+                n2 = rounds[0].normalAt(*rounds[0].Surface.parameter(middle))
+                assert n1.getAngle(n2) < 1e-6

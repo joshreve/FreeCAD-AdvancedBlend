@@ -365,11 +365,15 @@ class Suggestion:
 
 def full_round(shape, specs, pair):
     """Replace the narrow face between ``specs[pair[0]]`` and ``specs[pair[1]]``
-    with one round tangent to both side walls (R4).
+    with one round tangent to it and to both side walls (R4).
 
-    For parallel walls: corner pieces (the strip, half its width deep, less a
-    cylinder of half its width) are cut away on a convex face, filled in on a
-    concave one.
+    The round is the circle tangent to the three faces: radius half the width
+    between parallel walls square to the face, and whatever fits the three
+    planes otherwise (a tapered rib, a slanted wall). The corner pieces (the
+    quadrilateral from the face's edges to where the round meets the walls,
+    less the circle) are cut away on a convex face, filled in on a concave
+    one. The two edges must be parallel, so the section is the same all along.
+    Returns ``(shape, radius)``.
     """
     import Part
 
@@ -384,9 +388,6 @@ def full_round(shape, specs, pair):
     if len(shared) != 1 or shared[0].Surface.TypeId != "Part::GeomPlane":
         raise RuntimeError("the edges do not bound one flat face")
     face = shared[0]
-    p1 = a.Vertexes[0].Point
-    across = b.Curve.projectPoint(p1) - p1
-    width = across.Length
     walls = []
     for edge in (a, b):
         wall = [f for f in geometry.adjacent_faces(shape, edge) if not f.isSame(face)]
@@ -395,22 +396,52 @@ def full_round(shape, specs, pair):
         walls.append(wall[0])
     middle = (a.Vertexes[0].Point + a.Vertexes[-1].Point) * 0.5
     n_face = surface._normal(face, middle)
-    n_walls = [surface._normal(w, middle) for w in walls]
-    if any(abs(n.dot(n_face)) > 1e-6 for n in n_walls) or \
-            abs(n_walls[0].dot(across)) / width < 1 - 1e-6:
-        raise RuntimeError("the side walls are not parallel and square to the face")
     convex = _is_convex_face(shape, face, middle, n_face)
-    down = -n_face if convex else n_face
-    depth = width / 2.0
+    sign = -1.0 if convex else 1.0  # toward the side the round's centre is on
+
     start = min((v.Point for v in a.Vertexes), key=lambda p: p.dot(direction))
+    corner_a = start
+    corner_b = b.Curve.projectPoint(start)
+    planes = [(n_face * sign, corner_a)] + [
+        (surface._normal(w, middle) * sign, p)
+        for w, p in zip(walls, (corner_a, corner_b), strict=True)]
+    centre, radius = _tangent_circle(planes, direction, start)
+    feet = [centre - n * radius for n, _ in planes[1:]]  # where it meets the walls
+    for wall, foot in zip(walls, feet, strict=True):
+        if wall.distToShape(Part.Vertex(foot))[0] > 1e-6:
+            raise RuntimeError("the round would run off a side wall")
     length = a.Length
-    corners = [start, start + across, start + across + down * depth, start + down * depth]
-    strip = Part.Face(Part.makePolygon(corners + [corners[0]])).extrude(direction * length)
-    axis_point = start + across * 0.5 + down * depth
-    roll = Part.makeCylinder(depth, length, axis_point, direction)
-    pieces = strip.cut(roll)
+    outline = [corner_a, corner_b, feet[1], feet[0], corner_a]
+    quad = Part.Face(Part.makePolygon(outline)).extrude(direction * length)
+    roll = Part.makeCylinder(radius, length, centre, direction)
+    pieces = quad.cut(roll)
     result = shape.cut(pieces) if convex else shape.fuse(pieces)
-    return result.removeSplitter()
+    return result.removeSplitter(), radius
+
+
+def _tangent_circle(planes, direction, origin):
+    """The circle in the section through ``origin`` square to ``direction``
+    that is at the same distance from three planes, on their normals' side.
+
+    Each plane is ``(n, point)``: n . (c - point) = r. With
+    ``direction . c = direction . origin`` that is four linear equations.
+    """
+    import numpy
+
+    rows, rhs = [], []
+    for n, point in planes:
+        rows.append([n.x, n.y, n.z, -1.0])
+        rhs.append(n.dot(point))
+    rows.append([direction.x, direction.y, direction.z, 0.0])
+    rhs.append(direction.dot(origin))
+    try:
+        x, y, z, radius = numpy.linalg.solve(numpy.array(rows), numpy.array(rhs))
+    except numpy.linalg.LinAlgError:
+        raise RuntimeError("no round is tangent to the three faces") from None
+    if radius <= 1e-9:
+        raise RuntimeError("no round is tangent to the three faces")
+    import FreeCAD
+    return FreeCAD.Vector(x, y, z), float(radius)
 
 
 def _is_convex_face(shape, face, point, normal):
@@ -453,7 +484,7 @@ def suggest_full_round(shape, specs, found):
         return out
     result = shape
     covered = []
-    widths = []
+    radii = []
     for pair in pairs:
         if any(k in covered for k in pair):
             continue
@@ -465,7 +496,7 @@ def suggest_full_round(shape, specs, found):
         narrow = [f for f in geometry.adjacent_faces(result, current[0][0])
                   if any(f.isSame(g) for g in geometry.adjacent_faces(result, current[1][0]))]
         try:
-            result = full_round(result, current, (0, 1))
+            result, radius = full_round(result, current, (0, 1))
         except Exception as exc:
             geometry.reraise_fault(exc)
             continue
@@ -475,8 +506,7 @@ def suggest_full_round(shape, specs, found):
         if narrow:
             covered += [k for k, spec in enumerate(specs) if k not in covered
                         and any(spec[0].isSame(e) for e in narrow[0].Edges)]
-        widths.append(current[0][0].Curve.projectPoint(current[1][0].Vertexes[0].Point)
-                      .distanceToPoint(current[1][0].Vertexes[0].Point))
+        radii.append(radius)
     if not covered:
         return out
     rest = _rest(specs, covered)
@@ -490,9 +520,8 @@ def suggest_full_round(shape, specs, found):
             return out
     check = [spec for k, spec in enumerate(specs) if k in covered] + rest
     if _valid(result, shape, check):
-        radii = ", ".join("%.3g" % (w / 2) for w in widths)
         text = "Full round across the narrow face%s (radius %s) in place of %d blends" % (
-            "s" * (len(widths) > 1), radii, len(covered))
+            "s" * (len(radii) > 1), ", ".join("%.3g" % r for r in radii), len(covered))
         out.append(Suggestion("R4", text, shape=result, edges=sorted(covered),
                               key="full-round"))
     return out
