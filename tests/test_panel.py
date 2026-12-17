@@ -107,3 +107,23 @@ def test_a_law_row_and_a_g2_section_become_laws(doc):
     assert report.ok, report.text()
     assert "surface_built" in report.text()
     assert "Before that" not in report.text()  # only skipped strategies came first
+
+
+def test_up_to_shows_what_built_where_the_room_is_there_but_occt_failed(doc):
+    from freecad.blend import panel
+    from freecad.blend.bridge import Suggestion
+
+    box = doc.addObject("Part::Box", "Box")
+    doc.recompute()
+    model = panel.Model(box, ["Edge1"], radius=3.0)
+    assert model.limits()[0] == pytest.approx(10.0)  # the room on a 10 mm box
+
+    # As if OCCT had failed at 3 and the scaled fit had built 1.5 (D6).
+    fit = Suggestion("R5", "scaled", shape=box.Shape, key="fit", edges=[0],
+                     specs=[(model.rows[0].edge, 1.5)])
+    report = panel.Report(None, [], model.names(), suggestions=[fit])
+    assert model.learn(report)
+    assert model.limits()[0] == pytest.approx(1.5)
+
+    model.rows[0].radius = 1.0  # editing keeps what was learned
+    assert model.limits()[0] == pytest.approx(1.5)

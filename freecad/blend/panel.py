@@ -40,6 +40,7 @@ class Model:
         self.section = geometry.CIRCULAR
         self.accepted = ""  # an approximate bridge chosen from the suggestions
         self._last = None  # (request, Report) of the last check
+        self._proven = {}  # shape hash -> {edge name: (radius that built, asked)}
         self.rows = []
         for name in names:
             self.add(name, radius)
@@ -97,18 +98,43 @@ class Model:
 
         Measured by the diagnosis (how far each contact line can move before it
         runs into something) where it can be, else pre-flight's bound from the
-        neighbouring edges.
+        neighbouring edges. Where a check found that even less builds (the room
+        is there but OCCT fails: D6), what built instead (:meth:`learn`).
         """
         from freecad.blend import diagnosis
 
         specs = self.specs()
         others = [row.edge for row in self.rows]
+        proven = self._proven.get(self.shape.hashCode(), {})
         limits = []
         for row, spec in zip(self.rows, specs, strict=True):
             fit = diagnosis.fit_radius(self.shape, spec, specs)
-            limits.append(fit if fit is not None
-                          else feasibility.max_radius(self.shape, row.edge, others))
+            limit = fit if fit is not None \
+                else feasibility.max_radius(self.shape, row.edge, others)
+            if row.name in proven:
+                built, failed = proven[row.name]
+                if fit is None or fit >= failed:
+                    limit = min(limit, built) if limit else built
+            limits.append(limit)
         return limits
+
+    def learn(self, report):
+        """Remember what a failed check found does build, for :meth:`limits`.
+        True if it learned anything."""
+        if report.ok or report.pending:
+            return False
+        learned = False
+        asked = {row.name: row.largest for row in self.rows}
+        proven = self._proven.setdefault(self.shape.hashCode(), {})
+        for suggestion in report.suggestions:
+            if suggestion.key != "fit":
+                continue
+            for i in suggestion.edges:
+                if i < len(report.names):
+                    name = report.names[i]
+                    proven[name] = (geometry.largest(suggestion.specs[i]), asked.get(name, 0))
+                    learned = True
+        return learned
 
     def diagnose(self, failed=False):
         """Why each row does or does not fit: one line per row that does not."""
@@ -490,7 +516,12 @@ class TaskPanel:
             self._await(report)
         else:
             self._offer(report.suggestions)
+            self._learn(report)
         return report
+
+    def _learn(self, report):
+        if self.model.learn(report):
+            self._fill()
 
     def _await(self, report):
         """Fill in the suggestions when the worker has them, without blocking."""
@@ -511,6 +542,7 @@ class TaskPanel:
             self._waiting = None
             self.status.setPlainText(report.text())
             self._offer(report.suggestions)
+            self._learn(report)
 
         timer.timeout.connect(tick)
         timer.start()
