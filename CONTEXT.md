@@ -46,6 +46,10 @@ freecad/blend/
                   tried in order; first that VALIDATES wins.
   feature.py      Writes results back. Prefers native Part::Fillet.
 corpus/           B0 benchmark. Built BEFORE the tool, on purpose.
+  cases.py        The cases: builder, edge selector, radius (or per-edge function).
+  oracle.py       Independent judge of a result. Not validate.py.
+  worker.py       Scores one case, stock or ours, in its own process.
+  run.py          Runs every worker, tabulates, --write records RESULTS.md.
 ```
 
 ## The geometric error worth remembering
@@ -62,15 +66,47 @@ of a 50×50×1.5 plate is legitimate — it runs along that edge and expands int
 This is the argument for B0 existing at all: it audits the tool's own judgment,
 not just OCCT's.
 
-## Current benchmark
+## Current benchmark (B0)
 
-```
-silently invalid under stock : 1 / 10
-of those, caught by this tool: 1 / 1
-```
+`python -I corpus/run.py` (add `--write` to update `corpus/RESULTS.md`). 54 cases,
+each scored **twice, each in its own process**: stock, as a `Part::Fillet` feature
+(what a user gets, one maker, per-edge radii), and the solver. A crash costs one
+worker and is recorded as CRASH. Both columns are judged by `corpus/oracle.py`
+(BRepCheck, one solid, positive volume, BOP check), **never by `validate.py`**: a
+benchmark that scores the tool with its own judgement audits nothing. About 30 s.
 
-Zero false refusals: every case stock builds correctly, this builds correctly too.
-Run with `python -I corpus/run.py`. CI publishes this per commit.
+B0 baseline, identical on 26.3 (OCCT 8.0.2) and 1.1.1 (OCCT 7.8.1):
+
+| | |
+|---|---|
+| stock silently invalid | 8 / 54 |
+| stock failed loudly | 7 |
+| stock crashed | 0 |
+| bad stock results caught | 8 / 8 |
+| false refusals | **14** |
+| returned invalid | 0 |
+
+So at B0 the tool is honest but timid. The 14 false refusals are B1's target, and
+their causes were found while building the corpus:
+
+- **Chaining `makeFillet` on its own result can never work for mixed radii**: the
+  edges passed in belong to the original, so the second call raises "edge does not
+  belong to the shape". Every non-uniform path in the solver failed this way.
+  `Part::Fillet` builds per-edge radii in one maker.
+- **Concave fillets add material.** `validate.py` rejected any volume increase.
+- **`max_radius` falls back to `Length / 4` for edges with no straight neighbour**
+  (circles, tangent chains), and counts tangent and seam edges as neighbours.
+
+### Corpus facts — do not re-derive
+
+| Finding | Result |
+|---|---|
+| `Part::Fillet` and `PartDesign::Fillet` on box r=6 | Both report **Up-to-date** with an invalid shape in the document |
+| 9 mm fillet through a 1 mm wall (`shell-outer-through-wall`) | `isValid()` **True**, 60% of the volume gone; only `check(True)` (BOP) reports `SelfIntersect` |
+| OCCT #1769 sewn half-cylinders, tilt -0.0002 | Reproduces in Python on both builds: invalid, volume ratio 0.62 |
+| OCCT #1808 / #1822 crashes | **Not reproduced** on either build from the issue descriptions; their exact inputs are in zip attachments. The crash column is ready for them |
+| OCCT #1701 (equal radius to an adjacent fillet) | Fixed upstream in PR #1753; the leaning-lip repro needs its gist BREP |
+| Script gotcha | Import `json` *after* `FreeCAD`, which resets modules imported earlier |
 
 ## On C++ — read before proposing it
 
@@ -111,12 +147,13 @@ surface-built path cannot serve the case acceptably.
 ## Tests
 
 `.venv-263/Scripts/python -m pytest tests -q` (26.3, primary) and
-`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **13 passing on both.**
+`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **18 passing on both.**
 `test_strategies.py::test_solver_never_returns_an_invalid_shape` sweeps the whole
 corpus and is the invariant that matters most.
 
 ## Next
 
-B1: toponaming-backed edge references (`getElementMappedName`), tangency-chain
-selection UI, diagnostics panel, subprocess crash isolation. Grow the corpus with
-real parts — ten cases is a start, not a benchmark.
+B1, in order: fix the three false-refusal causes above (measure each against
+`RESULTS.md`), then subprocess crash isolation for the solver, the `AdvancedBlend`
+feature with toponaming-backed edge references, tangency-chain selection, linear
+variable radius, and the diagnostics panel.

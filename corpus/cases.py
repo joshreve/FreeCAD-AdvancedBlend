@@ -1,35 +1,197 @@
 """Blend cases, including ones stock FreeCAD gets wrong.
 
-Each case is ``(name, build_shape, edge_selector, radius, note)``. Cases marked
-STOCK-FAILS are reproductions of real failures, either from upstream reports or
-observed directly on the installed build.
+Each case is a :class:`Case`: a shape builder, an edge selector and a radius
+(one number for every edge, or a function giving each edge its own). The
+``source`` says where it came from: an upstream report, or a failure observed
+directly on the installed build while building this corpus.
+
+What stock does with each case is not written here. ``corpus/run.py`` measures
+it, every run, so the notes cannot go stale.
 """
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    build: Callable
+    select: Callable
+    radius: float | Callable
+    note: str
+    source: str = "observed"
+
+
+# --- Shapes ------------------------------------------------------------------
+
+def _v(x, y, z):
+    import FreeCAD
+    return FreeCAD.Vector(x, y, z)
 
 
 def _box(length=10.0, width=10.0, height=10.0):
-    import Part
-    return lambda: Part.makeBox(length, width, height)
+    def build():
+        import Part
+        return Part.makeBox(length, width, height)
+    return build
 
 
 def _cylinder(radius=5.0, height=20.0):
-    import Part
-    return lambda: Part.makeCylinder(radius, height)
-
-
-def _l_bracket():
-    import Part
-
     def build():
-        a = Part.makeBox(40, 10, 25)
-        b = Part.makeBox(10, 40, 25)
+        import Part
+        return Part.makeCylinder(radius, height)
+    return build
+
+
+def _cone(r1, r2, height):
+    def build():
+        import Part
+        return Part.makeCone(r1, r2, height)
+    return build
+
+
+def _l_bracket(split=True):
+    def build():
+        import Part
+        shape = Part.makeBox(40, 10, 25).fuse(Part.makeBox(10, 40, 25))
+        return shape.removeSplitter() if split else shape
+    return build
+
+
+def _coplanar_boxes():
+    import Part
+    return Part.makeBox(10, 10, 10).fuse(Part.makeBox(10, 10, 10, _v(10, 0, 0)))
+
+
+def _shelled(thickness, size=20.0):
+    """An open-topped box, the shape of upstream #1808."""
+    def build():
+        import Part
+        box = Part.makeBox(size, size, size)
+        top = [f for f in box.Faces if abs(f.CenterOfMass.z - size) < 1e-6]
+        return box.makeThickness(top, thickness, 1e-3)
+    return build
+
+
+def _plate_with_hole(x):
+    def build():
+        import Part
+        return Part.makeBox(20, 20, 10).cut(Part.makeCylinder(3, 10, _v(x, 10, 0)))
+    return build
+
+
+def _boss():
+    import Part
+    return Part.makeBox(20, 20, 5).fuse(
+        Part.makeCylinder(4, 10, _v(10, 10, 5))).removeSplitter()
+
+
+def _pocket():
+    import Part
+    return Part.makeBox(30, 30, 10).cut(Part.makeBox(10, 10, 5, _v(10, 10, 5)))
+
+
+def _filleted_box():
+    import Part
+    box = Part.makeBox(10, 10, 10)
+    return box.makeFillet(3.0, [box.Edges[0]])
+
+
+def _chamfered_box():
+    import Part
+    box = Part.makeBox(10, 10, 10)
+    return box.makeChamfer(2.0, [box.Edges[0]])
+
+
+def _sphere_pocket():
+    import Part
+    return Part.makeBox(10, 10, 10).cut(Part.makeSphere(4, _v(10, 10, 10)))
+
+
+def _stepped():
+    """Two boxes whose tops differ by 0.05 mm: a sliver of a step."""
+    import Part
+    return Part.makeBox(20, 10, 10).fuse(
+        Part.makeBox(10, 10, 10.05, _v(10, 0, 0))).removeSplitter()
+
+
+def _star():
+    import Part
+    points = [
+        _v((8 if i % 2 == 0 else 3) * math.cos(i * math.pi / 5),
+           (8 if i % 2 == 0 else 3) * math.sin(i * math.pi / 5), 0)
+        for i in range(10)
+    ]
+    return Part.Face(Part.makePolygon(points + [points[0]])).extrude(_v(0, 0, 5))
+
+
+def _spline_slab():
+    import Part
+    curve = Part.BSplineCurve()
+    curve.interpolate([_v(0, 0, 0), _v(10, 5, 0), _v(20, -5, 0), _v(30, 0, 0),
+                       _v(30, 10, 0), _v(0, 10, 0), _v(0, 0, 0)])
+    return Part.Face(Part.Wire(curve.toShape())).extrude(_v(0, 0, 5))
+
+
+def _rounded_slab():
+    import Part
+    box = Part.makeBox(20, 20, 5)
+    return box.makeFillet(3.0, VERTICAL_EDGES(box))
+
+
+def _ribbed_plate():
+    import Part
+    return Part.makeBox(30, 30, 3).fuse(
+        Part.makeBox(1, 30, 10, _v(14.5, 0, 3))).removeSplitter()
+
+
+def _pipe_cross():
+    import Part
+    a = Part.makeCylinder(5, 30, _v(-15, 0, 0), _v(1, 0, 0))
+    b = Part.makeCylinder(5, 30, _v(0, -15, 0), _v(0, 1, 0))
+    return a.fuse(b).removeSplitter()
+
+
+def _pipe_tee(branch):
+    def build():
+        import Part
+        a = Part.makeCylinder(5, 30, _v(-15, 0, 0), _v(1, 0, 0))
+        b = Part.makeCylinder(branch, 15, _v(0, 0, 0), _v(0, 1, 0))
         return a.fuse(b).removeSplitter()
     return build
 
 
-def _thin_plate():
+def _boss_on_drum():
     import Part
-    return lambda: Part.makeBox(50, 50, 1.5)
+    a = Part.makeCylinder(10, 20)
+    b = Part.makeCylinder(2, 15, _v(0, 0, 10), _v(1, 0, 0))
+    return a.fuse(b).removeSplitter()
 
+
+def _sewn_half_cylinders(shift):
+    """Upstream #1769: two prisms of a half-disc, sewn, the upper one tilted."""
+    def build():
+        import Part
+        arc = Part.ArcOfCircle(
+            Part.Circle(_v(0, 0, 0), _v(0, 0, 1), 500), 0, math.pi).toShape()
+        chord = Part.LineSegment(_v(-500, 0, 0), _v(500, 0, 0)).toShape()
+        base = Part.Face(Part.Wire([arc, chord]))
+        upper = base.extrude(_v(shift, 100, 200))
+        lower = base.extrude(_v(0, 0, -300))
+
+        def off_base(face):
+            return abs(face.CenterOfMass.z) > 1e-6 or face.Area < 1
+
+        shell = Part.Shell(
+            [f for f in upper.Faces if off_base(f)]
+            + [f for f in lower.Faces if off_base(f)])
+        shell.sewShape()
+        return Part.Solid(shell)
+    return build
+
+
+# --- Edge selectors ----------------------------------------------------------
 
 def ALL_EDGES(shape):
     return list(shape.Edges)
@@ -40,7 +202,7 @@ def FIRST_EDGE(shape):
 
 
 def VERTICAL_EDGES(shape):
-    """Edges running through the thickness - the thin-plate corner case."""
+    """Edges running straight up, through the thickness."""
     return [
         e for e in shape.Edges
         if abs(e.Vertexes[0].Point.x - e.Vertexes[-1].Point.x) < 1e-7
@@ -49,71 +211,247 @@ def VERTICAL_EDGES(shape):
     ]
 
 
+def _flat_at(z):
+    def select(shape):
+        return [e for e in shape.Edges
+                if abs(e.BoundBox.ZMin - z) < 1e-6 and abs(e.BoundBox.ZMax - z) < 1e-6]
+    return select
+
+
+def TOP_EDGES(shape):
+    return _flat_at(shape.BoundBox.ZMax)(shape)
+
+
+def _curve_type(edge):
+    return edge.Curve.TypeId
+
+
+def STRAIGHT_TOP_EDGES(shape):
+    return [e for e in TOP_EDGES(shape) if _curve_type(e) != "Part::GeomCircle"]
+
+
+def CIRCLES_AT(z):
+    def select(shape):
+        return [e for e in _flat_at(z)(shape) if _curve_type(e) == "Part::GeomCircle"]
+    return select
+
+
+def INTERSECTION_EDGES(shape):
+    """Where two curved bodies meet: neither line nor circle."""
+    return [e for e in shape.Edges
+            if _curve_type(e) not in ("Part::GeomCircle", "Part::GeomLine")]
+
+
+def LINES(shape):
+    return [e for e in shape.Edges if _curve_type(e) == "Part::GeomLine"]
+
+
+def CORNER_EDGES(shape):
+    """The three edges meeting at the box's far corner."""
+    corner = shape.BoundBox
+    point = (corner.XMax, corner.YMax, corner.ZMax)
+    return [
+        e for e in shape.Edges
+        if any(abs(v.Point.x - point[0]) + abs(v.Point.y - point[1])
+               + abs(v.Point.z - point[2]) < 1e-7 for v in e.Vertexes)
+    ]
+
+
+def SHELL_OUTER_EDGES(shape):
+    """Every outside edge of an open box except the rim."""
+    box = shape.BoundBox
+    return [
+        e for e in shape.Edges
+        if e.BoundBox.ZMax < box.ZMax - 1e-6 and (
+            abs(e.BoundBox.XMin - box.XMin) < 1e-6
+            or abs(e.BoundBox.XMax - box.XMax) < 1e-6
+            or abs(e.BoundBox.YMin - box.YMin) < 1e-6
+            or abs(e.BoundBox.YMax - box.YMax) < 1e-6
+            or abs(e.BoundBox.ZMin - box.ZMin) < 1e-6)
+    ]
+
+
+def SHELL_INNER_EDGES(shape):
+    """The inside edges of an open box, below the rim."""
+    box = shape.BoundBox
+    return [
+        e for e in shape.Edges
+        if e.BoundBox.ZMax < box.ZMax - 1e-6
+        and e.BoundBox.ZMin > box.ZMin + 1e-6
+        and e.BoundBox.XMin > box.XMin + 1e-6 and e.BoundBox.XMax < box.XMax - 1e-6
+        and e.BoundBox.YMin > box.YMin + 1e-6 and e.BoundBox.YMax < box.YMax - 1e-6
+    ] + [
+        e for e in shape.Edges
+        if abs(e.BoundBox.ZMin - e.BoundBox.ZMax) > 1e-6
+        and e.BoundBox.XMin > box.XMin + 1e-6 and e.BoundBox.XMax < box.XMax - 1e-6
+        and e.BoundBox.YMin > box.YMin + 1e-6 and e.BoundBox.YMax < box.YMax - 1e-6
+    ]
+
+
+def RIB_ROOT(shape):
+    return [e for e in _flat_at(3)(shape) if 14 < e.BoundBox.XMin < 16]
+
+
+def SEWN_SEAM(shape):
+    return [e for e in shape.Edges
+            if _curve_type(e) == "Part::GeomCircle" and abs(e.BoundBox.ZMax) < 1e-3]
+
+
+# --- Radius functions, for cases that give each edge its own ------------------
+
+def _cycling(*radii):
+    def radius(index, _edge):
+        return radii[index % len(radii)]
+    return radius
+
+
+def _growing(start, step):
+    def radius(index, _edge):
+        return start + step * index
+    return radius
+
+
+# --- The corpus --------------------------------------------------------------
+
 CASES = [
-    (
-        "box-single-edge-small",
-        _box(), FIRST_EDGE, 1.0,
-        "Baseline. Must always pass.",
-    ),
-    (
-        "box-all-edges-modest",
-        _box(), ALL_EDGES, 2.0,
-        "All 12 edges, comfortable radius. Stock handles this.",
-    ),
-    (
-        "box-all-edges-oversized",
-        _box(), ALL_EDGES, 6.0,
-        "STOCK-FAILS: observed on FreeCAD 1.1.1 to return isValid()==False with "
-        "no exception. Upstream this class crashes (OCCT #1808, #1822). "
-        "Must be refused by preflight, never built.",
-    ),
-    (
-        "box-all-edges-at-limit",
-        _box(), ALL_EDGES, 4.999,
-        "Right at half the box. Should be refused, not attempted.",
-    ),
-    (
-        "box-all-edges-equal-adjacent",
-        _box(), ALL_EDGES, 3.0,
-        "Every adjacent pair shares a radius - the #1701 vertex-tolerance case.",
-    ),
-    (
-        "thin-plate-edges",
-        _thin_plate(), VERTICAL_EDGES, 0.6,
-        "Thin wall: radius near the plate thickness.",
-    ),
-    (
-        "thin-plate-oversized",
-        _thin_plate(), VERTICAL_EDGES, 2.0,
-        "STOCK-FAILS: radius exceeds plate thickness. Must be refused.",
-    ),
-    (
-        "l-bracket-inner-corner",
-        _l_bracket(), ALL_EDGES, 2.0,
-        "Fused L shape. Face merging on fused shapes breaks fillets (#1934).",
-    ),
-    (
-        "cylinder-rim",
-        _cylinder(), ALL_EDGES, 1.5,
-        "Circular edges, seam handling.",
-    ),
-    (
-        "cylinder-rim-oversized",
-        _cylinder(), ALL_EDGES, 4.9,
-        "Radius approaching the cylinder radius.",
-    ),
+    # Boxes
+    Case("box-single-edge-small", _box(), FIRST_EDGE, 1.0, "Baseline. Must always pass."),
+    Case("box-all-edges-modest", _box(), ALL_EDGES, 2.0, "All 12 edges, comfortable radius."),
+    Case("box-all-edges-oversized", _box(), ALL_EDGES, 6.0,
+         "Radius over half the box. Returns isValid()==False with no error; the "
+         "class that crashes upstream.", "OCCT #1808, #1822"),
+    Case("box-all-edges-at-limit", _box(), ALL_EDGES, 4.999,
+         "Just under half the box: the fillets almost meet."),
+    Case("box-all-edges-equal-adjacent", _box(), ALL_EDGES, 3.0,
+         "Every adjacent pair shares a radius.", "OCCT #1701"),
+    Case("box-corner-three-radii", _box(), CORNER_EDGES, _cycling(1.0, 2.0, 3.0),
+         "Three different radii meeting at one corner."),
+    Case("box-all-edges-mixed-radii", _box(), ALL_EDGES, _cycling(1.0, 2.0, 3.0),
+         "Per-edge radii across a whole box."),
+    Case("box-tiny-radius", _box(), ALL_EDGES, 1e-5, "Radius near the modelling tolerance."),
+    Case("filleted-box-all-edges", lambda: _filleted_box(), ALL_EDGES, 3.0,
+         "Fillet again over an existing fillet of the same radius."),
+    Case("chamfered-box-all-edges", lambda: _chamfered_box(), ALL_EDGES, 1.0,
+         "Fillet a part that already has a chamfer."),
+
+    # Thin plates and walls
+    Case("thin-plate-edges", _box(50, 50, 1.5), VERTICAL_EDGES, 0.6,
+         "Thin wall, corner edges through the thickness."),
+    Case("thin-plate-corners-past-thickness", _box(50, 50, 1.5), VERTICAL_EDGES, 2.0,
+         "Radius past the plate thickness. Legitimate: the corner fillet grows into "
+         "the 50 mm plan directions, not the thickness."),
+    Case("rib-root", lambda: _ribbed_plate(), RIB_ROOT, 2.0,
+         "Concave fillets at the foot of a 1 mm rib."),
+    Case("rib-top", lambda: _ribbed_plate(), TOP_EDGES, 0.6,
+         "Both top edges of a 1 mm rib at 0.6: the fillets overlap."),
+    Case("shell-rim", _shelled(-1.0), _flat_at(20), 0.4,
+         "Both edges of a 1 mm rim at 0.4."),
+    Case("shell-rim-oversized", _shelled(-1.0), _flat_at(20), 1.5,
+         "Rim edges of a 1 mm wall at 1.5: wider than the wall."),
+    Case("shell-outer", _shelled(-1.0), SHELL_OUTER_EDGES, 3.0,
+         "Outside edges of a 1 mm-walled box."),
+    Case("shell-outer-through-wall", _shelled(-1.0), SHELL_OUTER_EDGES, 9.0,
+         "Outside edges at 9 mm on a 1 mm wall: the fillet cuts through the wall. "
+         "BRepCheck passes; only the BOP check sees the self-intersection.",
+         "OCCT #1769 class"),
+    Case("shell-outer-oversized", _shelled(-1.0), SHELL_OUTER_EDGES, 11.0,
+         "Outside edges past half the box."),
+    Case("shell-inner", _shelled(-1.0), SHELL_INNER_EDGES, 3.0,
+         "Concave inside edges of an open box."),
+    Case("shell-all-edges-2mm", _shelled(-2.0), ALL_EDGES, 0.9,
+         "Every edge of a 2 mm-walled box, just under half the wall.", "OCCT #1808"),
+    Case("shell-all-edges-2mm-half-wall", _shelled(-2.0), ALL_EDGES, 1.0,
+         "Every edge of a 2 mm wall at exactly half the wall.", "OCCT #1808"),
+    Case("shell-all-edges-4mm-oversized", _shelled(-4.0), ALL_EDGES, 3.0,
+         "Every edge of a 4 mm wall at 3: rim fillets overlap.", "OCCT #1808"),
+    Case("shell-outward-all-edges", _shelled(1.0), ALL_EDGES, 0.4,
+         "Thickened outwards, every edge at 0.4."),
+
+    # Holes and pockets
+    Case("plate-hole-top-edges", _plate_with_hole(10), STRAIGHT_TOP_EDGES, 4.0,
+         "Top edges of a plate with a hole well clear of them."),
+    Case("plate-hole-near-edge", _plate_with_hole(4.5), TOP_EDGES, 2.0,
+         "The hole is 1.5 mm from the side; radius 2 does not fit."),
+    Case("pocket-floor", lambda: _pocket(), _flat_at(5), 2.0,
+         "Concave floor edges of a pocket."),
+    Case("pocket-floor-oversized", lambda: _pocket(), _flat_at(5), 5.5,
+         "Floor fillet taller than the 5 mm pocket walls."),
+    Case("sphere-pocket", lambda: _sphere_pocket(), ALL_EDGES, 1.0,
+         "Spherical scoop out of a box corner."),
+    Case("sphere-pocket-large", lambda: _sphere_pocket(), ALL_EDGES, 2.5,
+         "Spherical scoop, larger radius."),
+
+    # Bosses and fused bodies
+    Case("boss-root", lambda: _boss(), CIRCLES_AT(5), 2.0,
+         "Concave fillet round the foot of a cylinder on a plate."),
+    Case("boss-root-oversized", lambda: _boss(), CIRCLES_AT(5), 6.0,
+         "Foot fillet taller than the 5 mm boss. Silently invalid."),
+    Case("l-bracket-inner-corner", _l_bracket(), ALL_EDGES, 2.0,
+         "Fused L shape, convex and concave edges.", "Abundance #1934"),
+    Case("l-bracket-large", _l_bracket(), ALL_EDGES, 4.0, "Fused L shape, larger radius."),
+    Case("l-bracket-unsplit", _l_bracket(split=False), ALL_EDGES, 2.0,
+         "Fused without removeSplitter: split faces stay."),
+    Case("coplanar-boxes-unsplit", lambda: _coplanar_boxes(), ALL_EDGES, 2.0,
+         "Two boxes side by side, the seam edges still there."),
+    Case("step-sliver", lambda: _stepped(), TOP_EDGES, 1.0,
+         "A 0.05 mm step in the top face."),
+    Case("step-sliver-all-edges", lambda: _stepped(), ALL_EDGES, 1.0,
+         "Every edge, including the 0.05 mm step."),
+    Case("pipe-cross", lambda: _pipe_cross(), INTERSECTION_EDGES, 1.0,
+         "Two equal pipes crossing."),
+    Case("pipe-tee", _pipe_tee(3), INTERSECTION_EDGES, 1.0, "A smaller pipe branching off."),
+    Case("pipe-tee-equal", _pipe_tee(5), INTERSECTION_EDGES, 1.0,
+         "An equal pipe branching off: the saddle meets the tangent line."),
+    Case("boss-on-drum", lambda: _boss_on_drum(), INTERSECTION_EDGES, 1.0,
+         "A small pin out of a drum's side."),
+
+    # Curved and freeform
+    Case("cylinder-rim", _cylinder(), ALL_EDGES, 1.5, "Circular edges, seam handling."),
+    Case("cylinder-rim-near-radius", _cylinder(), ALL_EDGES, 4.9,
+         "Radius approaching the cylinder radius."),
+    Case("cone-point", _cone(5, 0, 10), ALL_EDGES, 1.0, "Base of a pointed cone."),
+    Case("cone-frustum", _cone(5, 2, 10), ALL_EDGES, 1.5, "Both rims of a frustum."),
+    Case("star-points", lambda: _star(), VERTICAL_EDGES, 1.0,
+         "Sharp 36-degree points and reflex valleys."),
+    Case("star-all-edges", lambda: _star(), ALL_EDGES, 1.0, "Every edge of the star."),
+    Case("spline-slab", lambda: _spline_slab(), ALL_EDGES, 1.0,
+         "A B-spline outline extruded."),
+    Case("rounded-slab-top", lambda: _rounded_slab(), TOP_EDGES, 3.0,
+         "Top edges of a rounded rectangle at the corner radius: tangent chain."),
+    Case("rounded-slab-top-smaller", lambda: _rounded_slab(), TOP_EDGES, 2.4,
+         "The same chain at a radius under the corner radius."),
+    Case("rounded-slab-top-growing", lambda: _rounded_slab(), TOP_EDGES, _growing(1.0, 0.25),
+         "A tangent chain with a different radius on every edge."),
+
+    # Upstream repros
+    Case("sewn-half-cylinders", _sewn_half_cylinders(0.0), SEWN_SEAM, 75.0,
+         "The untilted control.", "OCCT #1769"),
+    Case("sewn-half-cylinders-tilted", _sewn_half_cylinders(-0.0002), SEWN_SEAM, 75.0,
+         "A 0.0002 tilt: IsDone() true, the result invalid with a fillet face "
+         "missing.", "OCCT #1769"),
 ]
+
+
+def _case(name):
+    for case in CASES:
+        if case.name == name:
+            return case
+    raise KeyError(name)
+
+
+def specs_for(case, shape):
+    edges = case.select(shape)
+    if callable(case.radius):
+        return [(edge, case.radius(i, edge)) for i, edge in enumerate(edges)]
+    return [(edge, case.radius) for edge in edges]
 
 
 def build(name):
     """Instantiate one case. Returns ``(shape, specs, note)``."""
-    for case_name, builder, selector, radius, note in CASES:
-        if case_name == name:
-            shape = builder()
-            specs = [(edge, radius) for edge in selector(shape)]
-            return shape, specs, note
-    raise KeyError(name)
+    case = _case(name)
+    shape = case.build()
+    return shape, specs_for(case, shape), case.note
 
 
 def names():
-    return [case[0] for case in CASES]
+    return [case.name for case in CASES]

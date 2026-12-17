@@ -1,0 +1,72 @@
+"""Score one case in one process, so that a crash costs only that case.
+
+    python -I corpus/worker.py <case> stock|ours
+
+Prints one line, ``RESULT <json>``. ``run.py`` drives this.
+"""
+import contextlib
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def stock(shape, specs):
+    """What a FreeCAD user gets: a Part::Fillet feature, one maker, per-edge radii.
+
+    PartDesign's Fillet behaves the same on the cases checked: both report
+    Up-to-date with an invalid shape.
+    """
+    import FreeCAD
+
+    doc = FreeCAD.newDocument("corpus")
+    try:
+        base = doc.addObject("Part::Feature", "Base")
+        base.Shape = shape
+        fillet = doc.addObject("Part::Fillet", "Fillet")
+        fillet.Base = base
+        fillet.Edges = [(_index(shape, edge), r, r) for edge, r in specs]
+        doc.recompute()
+        state = list(fillet.State)
+        if "Invalid" in state or "Error" in state or fillet.Shape.isNull():
+            return None, "failed"
+        return fillet.Shape.copy(), None
+    finally:
+        FreeCAD.closeDocument(doc.Name)
+
+
+def _index(shape, edge):
+    for i, candidate in enumerate(shape.Edges, start=1):
+        if candidate.isSame(edge):
+            return i
+    raise ValueError("edge not in shape")
+
+
+def ours(shape, specs):
+    from freecad.blend import strategies
+
+    result, attempts = strategies.solve(shape, specs)
+    if result is not None:
+        return result, attempts[-1].name
+    if attempts and attempts[0].name == "preflight":
+        return None, "refused up front"
+    return None, "refused after %d tries" % len(attempts)
+
+
+def main(name, mode):
+    import FreeCAD  # noqa: F401, I001  (before Part, and before json: it resets modules)
+    import json
+    from corpus import cases, oracle
+
+    shape, specs, _note = cases.build(name)
+    result, detail = (stock if mode == "stock" else ours)(shape, specs)
+    out = {"edges": len(specs), "detail": detail}
+    if result is not None:
+        out["faults"] = oracle.faults(result)
+        with contextlib.suppress(Exception):
+            out["volume_ratio"] = result.Volume / shape.Volume
+    print("RESULT " + json.dumps(out), flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2])
