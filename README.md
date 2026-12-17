@@ -19,35 +19,56 @@ So the first job here is not exotic geometry. It is honesty.
 
 ## What it does
 
-- **Pre-flight.** Refuses a radius that cannot fit, before OCCT is asked — and
+- **A blend panel.** Select edges and choose *Blend edges*. The panel lists them
+  with a radius each, an optional end radius (a taper) or a radius law, and the
+  largest radius each edge can take, shown in red when exceeded. *Whole smooth
+  run* adds every edge that carries on without a corner. *Check* says whether
+  the blend works, and if not, which edges are too big and by how much.
+- **Pre-flight.** Refuses a radius that cannot fit before OCCT is asked, and
   tells you the largest radius the edge *can* take.
-- **Real validation.** Checks validity, solid count, volume sanity and degenerate
-  faces. Never trusts the success flag.
-- **Strategy search.** A blend is an ordered search, not one call: all-at-once,
-  then by tangency chain, largest-radius-first, deferring equal-radius
-  adjacencies ([#1701](https://github.com/Open-Cascade-SAS/OCCT/issues/1701)),
-  then smallest-first. First result that validates wins.
-- **Useful failures.** Names the strategies tried and why each was rejected.
-- **Native output.** A plain fillet is written as a real `Part::Fillet`, which is
-  parametric and readable by stock FreeCAD.
+- **Real validation.** Validity, solid count, a volume change sized to the
+  fillets asked for, degenerate faces and the boolean self-intersection check.
+  Never trusts the success flag: a 9 mm fillet through a 1 mm wall passes
+  `isValid()` and is still caught.
+- **Strategy search.** All at once, then by tangency chain, largest radius
+  first, deferring equal-radius neighbours
+  ([#1701](https://github.com/Open-Cascade-SAS/OCCT/issues/1701)), merged faces,
+  smallest first, and finally built from surfaces. The first result that
+  validates wins.
+- **Crash isolation.** A blend near the limit is solved in a separate FreeCAD
+  process. If OCCT crashes, that process dies, not your session, and the search
+  carries on.
+- **Beyond stock.** A radius that varies along an edge through any number of
+  points, and a curvature-continuous (G2) cross-section, built from surfaces.
+  For now on straight edges between flat faces that do not meet each other.
+- **Edits upstream survive.** A plain fillet is written as a native
+  `Part::Fillet`. Anything more is an *AdvancedBlend*, which re-solves on
+  recompute and keeps its edges when an upstream change renumbers them, and
+  when one splits an edge in two, where `Part::Fillet` errors. Opened without
+  this addon, its shape is still there.
 
 ## Benchmark
 
-`corpus/` is the measurement, built before the tool so progress is a pass-rate
-delta rather than a claim:
+`corpus/` is the measurement, built before the tool, so progress is a measured
+change against a baseline rather than a claim:
 
 ```bash
 python -I corpus/run.py
 ```
 
-Current result — 10 cases, including reproductions of real upstream failures:
+60 cases, including reproductions of upstream reports. Each is run twice, as a
+stock `Part::Fillet` and through this tool, each in its own process, and both
+are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
 
-```
-silently invalid under stock : 1 / 10
-of those, caught by this tool: 1 / 1
-```
+| | |
+|---|---|
+| stock results that are silently invalid | 8 |
+| of those, caught by this tool | 8 |
+| cases stock builds correctly that this refuses | 0 |
+| radius laws and G2 sections built (stock cannot express them) | 4 of 6 |
+| invalid results returned | 0 |
 
-with no false refusals: every case stock builds correctly, this builds correctly too.
+The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 
 > The corpus earned its keep immediately. The first draft of the feasibility
 > bound used the edge's own length and the part's bounding box, and refused three
@@ -61,8 +82,8 @@ with no false refusals: every case stock builds correctly, this builds correctly
 | Phase | Scope |
 |---|---|
 | B0 | Benchmark corpus ✔ |
-| B1 | Pre-flight, validation, strategy solver, diagnostics, toponaming edge refs |
-| B2 | Surface-built blends: face-to-face, corner patches, multi-point radius laws, G2 |
+| B1 | Pre-flight, validation, strategy solver, crash isolation, the panel, toponaming edge refs ✔ |
+| B2 | Surface-built blends: radius laws and G2 ✔; corner patches, curved edges, face-to-face to come |
 | B3 | *Optional*, upstream only — see `CONTEXT.md` §C++ |
 
 Three OCCT parameters have no Python binding at any level: `SetRadius` with a
