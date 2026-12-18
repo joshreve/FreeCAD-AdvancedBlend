@@ -210,6 +210,17 @@ def faulted(attempts):
     return bool(attempts) and attempts[-1].error == FAULTED
 
 
+#: Set the first time OCCT faults in this process. FreeCAD survived it, but
+#: this process ran the faulting call, so ``isolation.choose`` sends every
+#: later request of the session to a worker in auto mode.
+_faulted_in_session = False
+
+
+def faulted_in_session():
+    """Has OCCT faulted in this process since it started?"""
+    return _faulted_in_session
+
+
 def is_bridge(strategy):
     return getattr(strategy, "bridge", False)
 
@@ -255,7 +266,9 @@ def solve(shape, specs, strategies=ORDER, preflight=True):
         except Exception as exc:
             if isinstance(exc, geometry.KernelFault) or geometry.FAULT in str(exc):
                 # Nothing more runs in this process: isolation.choose takes
-                # the rest to a worker.
+                # the rest to a worker, and every request after it.
+                global _faulted_in_session
+                _faulted_in_session = True
                 attempts.append(Attempt(strategy.__name__, error=FAULTED))
                 return None, attempts
             attempts.append(Attempt(strategy.__name__, error=str(exc)))

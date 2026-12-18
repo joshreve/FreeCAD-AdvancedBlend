@@ -56,6 +56,15 @@ if FREECAD_BIN:
 freecad = pytest.importorskip("FreeCAD", reason="FreeCAD not importable")
 
 
+@pytest.fixture(autouse=True)
+def _fresh_session(monkeypatch):
+    """A kernel fault in one test must not isolate the tests after it."""
+    from freecad.blend import isolation, strategies
+
+    monkeypatch.setattr(strategies, "_faulted_in_session", False)
+    monkeypatch.setattr(isolation, "_said", False)
+
+
 @pytest.fixture
 def doc():
     """A throwaway document, closed even if the test fails."""

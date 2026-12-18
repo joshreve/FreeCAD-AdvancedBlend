@@ -40,6 +40,13 @@ AUTO, ALWAYS, NEVER = 0, 1, 2
 
 CRASHED = "crashed the geometry kernel (in a separate process: nothing was lost)"
 
+#: Said once, the first time a fault moves the session to the worker.
+STICKY = ("Blend: the geometry kernel faulted in FreeCAD's own process. FreeCAD "
+          "caught it, but from now on this session solves every blend in a "
+          "separate process (save your work; restarting FreeCAD clears this).")
+
+_said = False
+
 
 def is_risky(shape, specs):
     """True when any radius comes close to what pre-flight would allow."""
@@ -57,14 +64,17 @@ def choose(shape, specs, mode=AUTO):
     """Solve in a worker or in this process, as ``mode`` says.
 
     ``AUTO`` pays a worker's start-up (a second or two) only for requests near
-    the limit, which is where the crashes are.
+    the limit, which is where the crashes are, or for every request once OCCT
+    has faulted in this process: it survived, but it ran the faulting call.
     """
     from freecad.blend import strategies
 
-    if mode == ALWAYS or (mode == AUTO and is_risky(shape, specs)):
+    if mode == ALWAYS or (mode == AUTO and (strategies.faulted_in_session()
+                                            or is_risky(shape, specs))):
         return solve(shape, specs)
     result, attempts = strategies.solve(shape, specs, strategies=strategies.ORDER)
     if mode == AUTO and strategies.faulted(attempts):
+        _say_once()
         # OCCT faulted here and FreeCAD caught it: carry on where it cannot
         # do harm, with the strategies not yet tried.
         done = {a.name for a in attempts}
@@ -75,6 +85,18 @@ def choose(shape, specs, mode=AUTO):
             result, more = solve(shape, specs, strategies=rest, preflight=False)
             attempts += more
     return result, attempts
+
+
+def _say_once():
+    global _said
+    if _said:
+        return
+    _said = True
+    try:
+        import FreeCAD
+    except ImportError:
+        return
+    FreeCAD.Console.PrintWarning(STICKY + "\n")
 
 
 def python_executable():

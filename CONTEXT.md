@@ -210,6 +210,13 @@ are imported and validated on the GUI thread. A worker takes one job at a time
 (`Worker.submit` waits out the one in flight). Probed on `rib-top-2mm`: the
 reason after 0.78 s, the suggestions 1.35 s later.
 
+After a kernel fault in FreeCAD's own process (caught: Windows turns the
+access violation into an exception), **auto mode isolates every later
+request of the session** (`strategies.faulted_in_session()`), and says so
+once in the Report view (`isolation.STICKY`). "Never" stays in-process. Not
+covered: an AdvancedBlend's recompute still solves in-process (a worker's
+BREP would lose its element names).
+
 - In the GUI `sys.executable` is `FreeCAD.exe`; `python_executable()` finds the
   `python.exe` beside it (checked from `FreeCADCmd.exe`).
 - `-I` drops the script's folder from `sys.path`, so the worker is given its

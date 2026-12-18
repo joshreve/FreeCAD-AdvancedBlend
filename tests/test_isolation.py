@@ -161,6 +161,7 @@ def test_in_process_a_fault_stops_the_search_and_auto_moves_it_to_a_worker(monke
     specs = [(box.Edges[0], 1.0)]
     result, attempts = strategies.solve(box, specs, strategies=[fault, strategies.all_at_once])
     assert result is None and attempts[-1].error == strategies.FAULTED
+    monkeypatch.setattr(strategies, "_faulted_in_session", False)  # a new session
 
     sent = []
     monkeypatch.setattr(strategies, "ORDER", (fault, strategies.all_at_once))
@@ -168,6 +169,44 @@ def test_in_process_a_fault_stops_the_search_and_auto_moves_it_to_a_worker(monke
                         lambda s, sp, strategies, preflight: sent.append(strategies) or (s, []))
     isolation.choose(box, specs, isolation.AUTO)
     assert sent == [[strategies.all_at_once]]
+
+
+def test_after_a_fault_auto_isolates_the_rest_of_the_session(monkeypatch):
+    """Issue #19: the process that ran a faulting call is not trusted again."""
+    import sys
+
+    from freecad.blend import isolation, strategies
+
+    sys.path.insert(0, HERE)
+    import crashers
+
+    box = _box()
+    specs = [(box.Edges[0], 1.0)]
+    sent = []
+    monkeypatch.setattr(isolation, "solve",
+                        lambda s, sp, strategies=None, preflight=True:
+                        sent.append(strategies) or (s, []))
+    warned = []
+    import FreeCAD
+    monkeypatch.setattr(FreeCAD.Console, "PrintWarning", warned.append)
+
+    isolation.choose(box, specs, isolation.AUTO)
+    assert sent == []  # a plain request, in this process
+
+    monkeypatch.setattr(strategies, "ORDER", (crashers.caught_fault, strategies.all_at_once))
+    isolation.choose(box, specs, isolation.AUTO)
+    assert strategies.faulted_in_session() and len(warned) == 1
+
+    monkeypatch.setattr(strategies, "ORDER", strategies.PLAIN)
+    sent.clear()
+    isolation.choose(box, specs, isolation.AUTO)
+    assert sent == [None]  # the whole request, to the worker
+    isolation.choose(box, specs, isolation.AUTO)
+    assert len(warned) == 1  # said once
+
+    sent.clear()
+    isolation.choose(box, specs, isolation.NEVER)
+    assert sent == []  # "never" still means never
 
 
 def test_suggestions_do_not_swallow_a_fault(monkeypatch):
