@@ -347,8 +347,10 @@ gap refuses the corner. Validation's BOP check has the last word.
 |---|---|---|---|---|
 | box corner, r 2 | 975.549 | 975.587 | 3e-4 | clean |
 | box, all 12 edges, r 2 | 907.400 | 907.705 | 3.5e-4 | clean |
-| box, all 12 edges, G2 r 2 (`g2-box-all-edges`) | - | n/a | 1e-3 | clean |
+| box, all 12 edges, G2 r 2 (`g2-box-all-edges`) | - | n/a | 6.8e-5 (1e-3 at degree 3) | clean |
 
+G2 corners fill at degree 4 with a finer approximation (`corner.PATCH`);
+circular ones stay at degree 3, which keeps them closer to OCCT's sphere.
 Patch tangent to its blends to 0.002 degrees. A 12-edge box takes ~2.5 s, a
 third of it validation's BOP check.
 

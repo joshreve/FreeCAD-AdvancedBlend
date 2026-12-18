@@ -81,6 +81,9 @@ def test_a_g2_box_has_patched_corners():
     result = surface.surface_built(box, [(e, Law([(0, 2.0)], G2)) for e in box.Edges])
     assert _clean(result)
     assert len([f for f in result.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"]) >= 8
+    # Their edges need no more tolerance than OCCT's own fillets (~1e-5 to
+    # 1e-4); at degree 3 a G2 corner needed 1e-3, the cap.
+    assert max(e.Tolerance for e in result.Edges) < 1e-4
 
 
 @pytest.mark.parametrize("radii, why", [

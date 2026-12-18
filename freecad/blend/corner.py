@@ -262,7 +262,9 @@ def build(shape, specs, wedges, corners):
             profile = w.ends[0] if end == 0 else w.ends[-1]
             caps.append(Part.Face(profile))
             boundary.append((_bend(profile, specs[i][0]), _blend_face(w.solid, specs[i][0])))
-        patches.append(_patch(boundary))
+        sections = {surface_law(specs[i]).section for i, _ in corner.members}
+        patches.append(_patch(boundary, geometry.G2 if geometry.G2 in sections
+                              else geometry.CIRCULAR))
 
     kept = [f for f in base.Faces if not _covered(f, caps, corners)]
     shell = Part.Shell(kept + patches)
@@ -271,6 +273,12 @@ def build(shape, specs, wedges, corners):
     if solid.Volume < 0:
         solid.reverse()
     return _settle(solid, patches)
+
+
+def surface_law(spec):
+    from freecad.blend import surface
+
+    return surface._law(spec)
 
 
 def _bend(profile, edge):
@@ -288,12 +296,29 @@ def _blend_face(solid, edge):
     return faces[0]
 
 
-def _patch(boundary):
+#: ``MakeFilling``'s resolution (degree, points per curve, iterations) and
+#: approximation (largest degree, segments; ``None``: its default), by
+#: section. Measured on a box with every edge at 2 (26.3): at degree 3 a G2
+#: corner's patch edges sit 1e-3 from its blends, at the cap; degree 4 with a
+#: finer approximation leaves 6.8e-5, OCCT's own range, for 0.4 s more. A
+#: circular corner stays at degree 3 (3.5e-4): degree 4 strays further from
+#: the rolling ball's sphere (volume 1e-4 off OCCT's, from 4e-5). Higher
+#: settings were not better: some failed BOP.
+PATCH = {
+    "circular": ((3, 30, 3, False), None),
+    "g2": ((4, 30, 3, False), (10, 15)),
+}
+
+
+def _patch(boundary, section):
     import Part
 
+    resolution, approximation = PATCH[section]
     fill = Part.BRepOffsetAPI.MakeFilling()
-    fill.setResolParam(3, 30, 3, False)
+    fill.setResolParam(*resolution)
     fill.setConstrParam(1e-6, 1e-6, 0.001, 0.01)  # G2 needs these to fit
+    if approximation is not None:
+        fill.setApproxParam(*approximation)
     for curve, support in boundary:
         fill.add(curve, support, 1, True)
     fill.build()
