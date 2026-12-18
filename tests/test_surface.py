@@ -211,6 +211,91 @@ def test_a_law_round_a_smooth_spline_outline(where, law, section):
     assert max(e.Tolerance for e in result.Edges) < 1e-5
 
 
+def _wavy(where):
+    """An open spline edge: a wavy wall's top or foot (convex, ending on end
+    walls 46 degrees off square), or a wavy rib's root on a plate (concave)."""
+    import Part
+
+    import FreeCAD
+
+    v = FreeCAD.Vector
+    curve = Part.BSplineCurve()
+    curve.interpolate([v(0, 0, 0), v(10, 3, 0), v(20, -2, 0), v(30, 0, 0)])
+    if where == "rib-root":
+        outline = Part.Wire([curve.toShape(), Part.LineSegment(v(30, 0, 0), v(30, -6, 0)).toShape(),
+                             Part.LineSegment(v(30, -6, 0), v(0, -6, 0)).toShape(),
+                             Part.LineSegment(v(0, -6, 0), v(0, 0, 0)).toShape()])
+        shape = Part.Face(outline).extrude(v(0, 0, 6)).fuse(
+            Part.makeBox(30, 30, 3, v(0, -15, -3))).removeSplitter()
+        z = 0
+    else:
+        outline = Part.Wire([curve.toShape(), Part.LineSegment(v(30, 0, 0), v(30, 20, 0)).toShape(),
+                             Part.LineSegment(v(30, 20, 0), v(0, 20, 0)).toShape(),
+                             Part.LineSegment(v(0, 20, 0), v(0, 0, 0)).toShape()])
+        shape = Part.Face(outline).extrude(v(0, 0, 8))
+        z = 8 if where == "top" else 0
+    edge = [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomBSplineCurve"
+            and abs(e.BoundBox.ZMin - z) < 1e-6 and abs(e.BoundBox.ZMax - z) < 1e-6][0]
+    return shape, edge
+
+
+@pytest.mark.parametrize("where", ["top", "foot", "rib-root"])
+@pytest.mark.parametrize("law", [
+    [(0, 1.0)], [(0, 0.5), (1, 1.2)], [(0, 0.5), (0.3, 1.5), (0.7, 0.8), (1, 0.5)],
+], ids=["constant", "ramp", "uneven"])
+@pytest.mark.parametrize("section", ["circular", "g2"])
+def test_a_law_along_an_open_spline_edge(where, law, section):
+    """Swept past its ends, trimmed at the end walls, sewn in."""
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    shape, edge = _wavy(where)
+    result = surface.surface_built(shape, [(edge, Law(law, section))])
+    assert validate.validate(result, shape).ok
+    assert (result.Volume > shape.Volume) == (where == "rib-root")
+
+
+@pytest.mark.parametrize("where", ["top", "foot", "rib-root"])
+def test_an_open_spline_edge_ends_on_its_walls_as_occt_does(where):
+    from freecad.blend import surface
+    from freecad.blend.geometry import Law
+
+    shape, edge = _wavy(where)
+    result = surface.surface_built(shape, [(edge, Law([(0, 1.0)]))])
+    stock = shape.makeFillet(1.0, [edge])
+    assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
+    assert len(result.Faces) <= len(stock.Faces) + 1  # the swept blend's 3 pieces
+
+
+@pytest.mark.parametrize("lean", [0, 2, 5, -5, -12])
+@pytest.mark.parametrize("kind", ["convex", "concave"])
+def test_a_straight_edge_ends_on_leaning_walls_as_occt_does(lean, kind):
+    """A straight edge's wedge ends square to it: on walls that lean, cut in,
+    it left a sliver standing (or a lump, concave). Swept past and trimmed, it
+    ends on the walls."""
+    import Part
+
+    import FreeCAD
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    v = FreeCAD.Vector
+    outline = Part.makePolygon([v(0, 0, 0), v(30, 0, 0), v(30 - lean, 20, 0), v(lean, 20, 0),
+                                v(0, 0, 0)])
+    shape = Part.Face(outline).extrude(v(0, 0, 8))
+    if kind == "concave":
+        shape = shape.fuse(Part.makeBox(60, 60, 3, v(-15, -20, -3))).removeSplitter()
+    z = 8 if kind == "convex" else 0
+    edge = [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomLine" and e.Length > 29
+            and e.BoundBox.YMin > -1e-9 and e.BoundBox.YMax < 1e-9
+            and abs(e.BoundBox.ZMin - z) < 1e-9 and abs(e.BoundBox.ZMax - z) < 1e-9][0]
+    result = surface.surface_built(shape, [(edge, Law([(0, 1.0)]))])
+    stock = shape.makeFillet(1.0, [edge])
+    assert validate.validate(result, shape).ok
+    assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
+    assert len(result.Faces) == len(stock.Faces)
+
+
 @pytest.mark.parametrize("case, reason", [
     ("sphere", "curve across"), ("outline-corner", "meets itself at a corner")])
 def test_curved_edges_out_of_scope_say_why(case, reason):

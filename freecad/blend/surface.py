@@ -31,14 +31,17 @@ fourth decimal on a cylinder's rims, a boss's root and a frustum. A closed
 edge is swept in two open halves: a closed spine with several sections does
 not build on a B-spline.
 
-A closed edge's blend is not cut in but *sewn* in (``_resurface``): the two
-faces are split along the blend's tangent lines, the strips between those
-lines and the edge are dropped, and the blend faces take their place. A cut
-has to intersect each face with a blend face that meets it tangentially, all
-the way round, and on a B-spline outline with a varying circular law that
-came back in kinked (C0) pieces or missed, leaving the wedge behind as a
-second solid: 3 of 15 such cases built (measured, 26.3). Sewn, 18 of 18 did,
-laws and G2 alike.
+A curved edge's blend is not cut in but *sewn* in: the two faces are split
+along the blend's tangent lines, the strips between those lines and the edge
+are dropped, and the blend faces take their place (``_resurface``). A cut has
+to intersect each face with a blend face that meets it tangentially all
+along, and on a B-spline with a varying circular law that came back in
+kinked (C0) pieces or missed, leaving the wedge behind as a second solid
+(measured, 26.3: 3 of 15 round outlines built, 15 of 21 open edges). Sewn,
+all of them did, laws and G2 alike. An open edge is swept on past its ends
+and trimmed at its end walls, so the blend ends where the wall is
+(``_resurface_open``); a straight edge whose walls lean goes the same way,
+where a cut ending square to the edge left a sliver.
 
 Where blended edges meet, every edge at that corner must be blended,
 straight between flat faces, all convex or all concave: ``corner`` patches
@@ -218,16 +221,33 @@ def _law(spec):
 
 
 def blend_edge(shape, edge, law, profile=None):
-    """Blend one straight edge between two planar faces, following ``law``.
+    """Blend one edge, following ``law``.
 
     ``profile(point, normals, radius, convex, section)`` builds each closed
     cross-section; the default is the rolling ball's (or G2) profile. The
     bridges pass their own: a cliff profile, ending on a face's far edge.
+
+    A straight edge between planes, square to its end walls, is cut in (or
+    fused on). A curved one is sewn in: round, as it is (``_resurface``);
+    open, swept on past its ends and trimmed at its end walls
+    (``_resurface_open``), where each end meets one flat wall. A straight
+    edge whose walls lean is sewn in that way too. Anything else is cut.
     """
+    flat = is_flat(shape, edge)
+    if not flat and edge.isClosed():
+        built = wedge(shape, edge, law, profile)
+        name_from_edge(built.solid, shape, edge)
+        return _resurface(shape, edge, built)
+    if not flat or profile is None:
+        walls = _end_walls(shape, edge)
+        # A straight edge with square ends cuts exactly: its wedge ends on
+        # the walls. Any other end leaves a sliver standing (convex) or a
+        # lump or a notch (concave), so it goes past the walls and is trimmed.
+        if walls is not None and (not flat or not all(
+                normal.dot(tangent) > 1.0 - 1e-9 for _, tangent, normal in walls)):
+            return _resurface_open(shape, edge, law, profile or _profile, walls)
     built = wedge(shape, edge, law, profile)
     name_from_edge(built.solid, shape, edge)
-    if edge.isClosed() and not is_flat(shape, edge):
-        return _resurface(shape, edge, built)
     result = shape.cut(built.solid) if built.convex else shape.fuse(built.solid)
     return result.removeSplitter()
 
@@ -248,30 +268,212 @@ def _resurface(shape, edge, built):
     The faces keep their names through the split (``GFS``); the blend faces
     bring theirs from the wedge (``name_from_edge``).
     """
-    import Part
-
     blend = _blend_faces(built.solid, edge)
     if len(blend) != 2:
         raise RuntimeError("could not find the swept blend's faces")
-    beside = Part.Compound(geometry.adjacent_faces(shape, edge))
-    traces = [e for face in blend for e in face.Edges
-              if beside.distToShape(Part.Vertex(_middle(e)))[0] < ON_PART]
+    traces = _traces(shape, edge, blend)
     if len(traces) != 4:
         raise RuntimeError("the blend's tangent lines do not lie on the faces")
-    split = shape.generalFuse([Part.Compound(traces)], 0.0)[0]
-    strips = [f for f in split.Faces if f.distToShape(edge)[0] < 1e-7]
+    return _sew(shape, edge, traces, blend, caps=[], convex=built.convex)
+
+
+def _traces(shape, edge, blend):
+    """The blend faces' tangent lines: their edges on the faces beside ``edge``."""
+    import Part
+
+    beside = Part.Compound(geometry.adjacent_faces(shape, edge))
+    return [e for face in blend for e in face.Edges if e.Length > ON_PART
+            and beside.distToShape(Part.Vertex(_middle(e)))[0] < ON_PART]
+
+
+def _sew(shape, edge, traces, blend, caps, convex):
+    """Split the part along ``traces`` and the caps' edges, drop the strips
+    between them and ``edge`` (and, convex, the end walls' pieces under the
+    caps), and sew ``blend`` (and, concave, the caps) into the gap."""
+    import Part
+
+    tools = traces + [e for cap in caps for e in cap.Edges]
+    split = shape.generalFuse([Part.Compound(tools)], 0.0)[0]
+    strips = [f for f in split.Faces
+              if any(edge.distToShape(Part.Vertex(_middle(e)))[0] < 1e-7 for e in f.Edges)]
     if len(strips) != 2:
         raise RuntimeError("the blend runs off a face beside its edge")
-    shell = Part.Shell([f for f in split.Faces if not any(f.isSame(s) for s in strips)]
-                       + blend)
+    corners = []
+    if convex and caps:
+        corners = [f for f in split.Faces if not any(f.isSame(s) for s in strips)
+                   and any(c.distToShape(Part.Vertex(_inside(f)))[0] < 1e-7 for c in caps)]
+        if len(corners) != len(caps):
+            raise RuntimeError("the blend does not end cleanly on its end walls")
+    gone = strips + corners
+    shell = Part.Shell([f for f in split.Faces if not any(f.isSame(g) for g in gone)]
+                       + blend + ([] if convex else caps))
     shell.sewShape()
     if shell.ShapeType != "Shell" or not shell.isClosed():
         raise RuntimeError("the blend faces did not close the part")
     solid = Part.Solid(shell)
     if solid.Volume < 0:
         solid.reverse()
+    if caps:
+        solid = solid.removeSplitter()  # a concave cap and its end wall are one face
     _cover_tolerances(solid)
+    if not solid.isValid():
+        # Where a G2 blend meets an end wall, BRepCheck has found the edge's
+        # curves out of step though BOP's check passes; ShapeFix puts them
+        # back (measured once in 21 open cases). The validator still judges.
+        solid.fix(1e-7, 1e-7, 1e-4)
     return solid
+
+
+def _inside(face):
+    """A point inside ``face``: the middle of its mesh's largest triangle (its
+    mesh's middle vertex can fall on the boundary)."""
+    points, triangles = face.tessellate(0.05)
+
+    def area(t):
+        return ((points[t[1]] - points[t[0]]).cross(points[t[2]] - points[t[0]])).Length
+
+    t = max(triangles, key=area)
+    return (points[t[0]] + points[t[1]] + points[t[2]]) * (1.0 / 3.0)
+
+
+#: How far past its ends an open edge's wedge is swept before it is trimmed at
+#: the end walls, in largest radii over the cosine of the wall's lean. The
+#: trim fails or misses now and then, at one reach and not another
+#: (measured): each is tried in turn until the part validates.
+REACH = (4.0, 2.0, 6.0)
+
+#: An end wall must face along the edge at least this much (the cosine of the
+#: angle between its normal and the edge's tangent) for the sweep to reach it.
+FACING = 0.2
+
+
+def _end_walls(shape, edge):
+    """The one flat wall at each end of an open edge, as (wall, point, outward
+    tangent) pairs from its first vertex, or ``None`` when an end has more
+    walls, a curved one or one that runs nearly along the edge."""
+    first, last = _oriented(edge)
+    faces = geometry.adjacent_faces(shape, edge)
+    walls = []
+    for u, outward in ((first, -1.0), (last, 1.0)):
+        point = edge.valueAt(u)
+        vertex = min(edge.Vertexes, key=lambda v, p=point: (v.Point - p).Length)
+        others = [f for f in shape.ancestorsOfType(vertex, type(faces[0]))
+                  if not any(f.isSame(g) for g in faces)]
+        if len(others) != 1 or others[0].Surface.TypeId != "Part::GeomPlane":
+            return None
+        tangent = edge.tangentAt(u) * (outward if last > first else -outward)
+        tangent.normalize()
+        normal = others[0].Surface.Axis
+        if normal.dot(tangent) < 0:
+            normal = -normal
+        if normal.dot(tangent) < FACING:
+            return None
+        walls.append((point, tangent, normal))
+    return walls
+
+
+def _resurface_open(shape, edge, law, profile, walls):
+    """The part with an open edge's corner replaced, ending on its end walls.
+
+    The wedge is swept along the edge and on along its tangent past each end,
+    trimmed at the end walls' planes (a cut across it, not along a face), and
+    its blend faces sewn in as a closed edge's are; what the trim leaves on
+    each wall's plane is a cap, taken out of the wall (convex) or added to it
+    (concave). So the blend ends where the wall is, as OCCT's does, not on
+    the plane square to the edge: on a wall leaning out, a cut stopping there
+    left a sliver standing (0.024 mm3 on a 1 mm round, 9 faces for OCCT's 7).
+    """
+    from freecad.blend import validate
+
+    last = None
+    for reach in REACH:
+        try:
+            trimmed, convex = _reaching_wedge(shape, edge, law, profile, walls, reach)
+            name_from_edge(trimmed, shape, edge)
+            blend = _blend_faces(trimmed, edge)
+            caps = [trimmed.getElement("Face%d" % i)
+                    for i, f in enumerate(trimmed.Faces, start=1)
+                    if any(_on_plane(f, point, normal) for point, _, normal in walls)]
+            if len(caps) != 2 or not blend:
+                raise RuntimeError("the trimmed blend has no clean ends")
+            result = _sew(shape, edge, _traces(shape, edge, blend), blend,
+                          caps=caps, convex=convex)
+            verdict = validate.validate(result, shape)
+            if verdict.ok:
+                return result
+            last = "; ".join(verdict.reasons)
+        except RuntimeError as exc:
+            last = str(exc)
+        except Exception as exc:  # noqa: BLE001 - OCCT's own failures, retried
+            geometry.reraise_fault(exc)
+            last = str(exc)
+    raise RuntimeError("the blend could not be ended on its end walls (%s)" % last)
+
+
+def _on_plane(face, point, normal):
+    if face.Surface.TypeId != "Part::GeomPlane":
+        return False
+    return (abs(abs(face.Surface.Axis.dot(normal)) - 1.0) < 1e-9
+            and abs((face.Surface.Position - point).dot(normal)) < 1e-7)
+
+
+def _reaching_wedge(shape, edge, law, profile, walls, reach):
+    """The wedge swept past both ends by ``reach``, trimmed at the walls."""
+    import Part
+
+    faces = geometry.adjacent_faces(shape, edge)
+    convex = _convexity(shape, edge, faces)
+    first, last = _oriented(edge)
+    (a, ta, na), (b, tb, nb) = walls
+    la = reach * law.largest / na.dot(ta)
+    lb = reach * law.largest / nb.dot(tb)
+    start, end = a + ta * la, b + tb * lb
+
+    def section(point, at, t):
+        return profile(point, [_normal(face, at) for face in faces], law.at(t), convex,
+                       law.section)
+
+    sections = [section(start, a, 0.0)]
+    for i in range(STATIONS + 1):
+        t = i / STATIONS
+        point = edge.valueAt(first + (last - first) * t)
+        sections.append(section(point, point, t))
+    sections.append(section(end, b, 1.0))
+    if edge.Curve.TypeId == "Part::GeomLine":
+        spine = Part.Wire([Part.LineSegment(start, end).toShape()])  # one blend face
+    else:
+        spine = Part.Wire([Part.LineSegment(start, a).toShape(), edge,
+                           Part.LineSegment(b, end).toShape()])
+    plane = _plane_of(edge)
+    # A line lies in many planes and findPlane names none: hold the binormal
+    # on a face's normal, square to it and fixed along it.
+    axis = plane.Axis if plane is not None else _normal(faces[0], point_at(edge, 0.5))
+    pipe = Part.BRepOffsetAPI.MakePipeShell(spine)
+    pipe.setBiNormalMode(axis)
+    pipe.setTolerance(SWEEP_TOLERANCE, SWEEP_TOLERANCE, 1e-3)
+    for wire in sections:
+        pipe.add(wire, False, False)
+    pipe.build()
+    pipe.makeSolid()
+    swept = pipe.shape()
+
+    size = 10.0 * (la + lb + law.largest) + edge.Length
+    beyond = [Part.Plane(point, normal).toShape(-size, size, -size, size).extrude(normal * size)
+              for point, _, normal in walls]
+    # One cut, then each wall in turn, then fuzzy: on some sweeps one way
+    # leaves nothing, or leaves the sweep standing past a wall (measured).
+    for trim in (lambda: swept.cut(beyond), lambda: swept.cut(beyond[0]).cut(beyond[1]),
+                 lambda: swept.cut(beyond[1]).cut(beyond[0]),
+                 lambda: swept.cut(beyond, 1e-6), lambda: swept.cut(beyond, 1e-5)):
+        try:
+            trimmed = trim()
+        except Part.OCCError:
+            continue
+        if len(trimmed.Solids) == 1 and all(
+                (v.Point - point).dot(normal) < 1e-6
+                for v in trimmed.Vertexes for point, _, normal in walls):
+            return trimmed.Solids[0], convex
+    raise RuntimeError("the blend could not be trimmed at its end walls")
 
 
 def _middle(edge):
@@ -442,8 +644,9 @@ def name_from_edge(wedge, shape, edge):
     if not getattr(shape, "Tag", 0) or not shape.ElementMapSize:
         return False  # an unnamed shape has nothing to name from
     blend = _blend_faces(wedge, edge)
-    # One face, or a closed edge's two halves.
-    if not 1 <= len(blend) <= 2:
+    # One face, a closed edge's two halves, or an open edge's three pieces
+    # (swept on past each end, then trimmed).
+    if not 1 <= len(blend) <= 3:
         return False
     index = next(i for i, e in enumerate(shape.Edges, start=1) if e.isSame(edge))
     source = shape.getElement("Edge%d" % index)

@@ -214,6 +214,25 @@ def _smooth_outline():
     return Part.Face(Part.Wire(curve.toShape())).extrude(_v(0, 0, 5))
 
 
+def _wavy_wall():
+    """A block with one wavy side: an open spline edge, its end walls 46 and
+    41 degrees off square."""
+    import Part
+    curve = Part.BSplineCurve()
+    curve.interpolate([_v(0, 0, 0), _v(10, 3, 0), _v(20, -2, 0), _v(30, 0, 0)])
+    outline = Part.Wire([curve.toShape(), Part.LineSegment(_v(30, 0, 0), _v(30, 20, 0)).toShape(),
+                         Part.LineSegment(_v(30, 20, 0), _v(0, 20, 0)).toShape(),
+                         Part.LineSegment(_v(0, 20, 0), _v(0, 0, 0)).toShape()])
+    return Part.Face(outline).extrude(_v(0, 0, 8))
+
+
+def _leaning_block():
+    """A block whose end walls lean out, 5 mm over its 20 mm depth."""
+    import Part
+    return Part.Face(Part.makePolygon([_v(0, 0, 0), _v(30, 0, 0), _v(35, 20, 0),
+                                       _v(-5, 20, 0), _v(0, 0, 0)])).extrude(_v(0, 0, 8))
+
+
 def _rounded_slab():
     import Part
     box = Part.makeBox(20, 20, 5)
@@ -616,6 +635,14 @@ CASES = [
          lambda s: [e for e in _flat_at(5)(s) if _curve_type(e) == "Part::GeomBSplineCurve"],
          _law([(0, 0.5), (0.3, 1.5), (0.7, 0.8), (1, 0.5)]),
          "An uneven law round a smooth spline outline: swept, and sewn in."),
+    Case("law-on-a-wavy-wall", _wavy_wall,
+         lambda s: [e for e in _flat_at(8)(s) if _curve_type(e) == "Part::GeomBSplineCurve"],
+         _law([(0, 0.5), (0.3, 1.5), (0.7, 0.8), (1, 0.5)]),
+         "An uneven law along an open spline edge: swept past its ends, trimmed at its walls."),
+    Case("law-at-leaning-walls", _leaning_block,
+         lambda s: [e for e in _flat_at(8)(s) if e.BoundBox.YMax < 1e-9],
+         _law([(0, 0.5), (1, 1.5)]),
+         "A ramp along an edge whose end walls lean out: cut, its ends left a sliver."),
     Case("g2-boss-root", lambda: _boss(), CIRCLES_AT(5), _law([(0, 1.5)], "g2"),
          "A curvature-continuous section at the foot of a boss: concave, swept."),
     Case("law-at-a-corner", _box(), CORNER_EDGES, _law([(0, 1), (1, 2)]),

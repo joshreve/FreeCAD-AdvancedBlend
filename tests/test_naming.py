@@ -112,3 +112,32 @@ def test_a_swept_blend_round_a_circle_is_named_after_its_edge(doc):
     named = [i for i in range(1, len(blend.Shape.Faces) + 1)
              if ";%s" % surface.OP in blend.Shape.getElementMappedName("Face%d" % i)]
     assert len(named) == 2
+
+
+def test_an_open_swept_blend_is_named_after_its_edge(doc):
+    """An open edge is swept on past its ends and trimmed: what is left of
+    the blend carries the edge's name, however many pieces the trim leaves."""
+    import FreeCAD
+    from freecad.blend import advanced, surface
+    from freecad.blend.geometry import Law
+
+    box = doc.addObject("Part::Box", "Plate")
+    box.Length, box.Width, box.Height = 20, 20, 5
+    half = doc.addObject("Part::Cylinder", "Half")
+    half.Radius, half.Height, half.Angle = 4, 6, 180
+    half.Placement.Base = FreeCAD.Vector(10, 10, 5)
+    boss = doc.addObject("Part::MultiFuse", "Boss")
+    boss.Shapes = [box, half]
+    boss.Refine = True
+    doc.recompute()
+    root = [e for e in boss.Shape.Edges if e.Curve.TypeId == "Part::GeomCircle"
+            and abs(e.BoundBox.ZMax - 5) < 1e-9 and not e.isClosed()][0]
+    index = next(i for i, e in enumerate(boss.Shape.Edges, 1) if e.isSame(root))
+    if not boss.Shape.getElement("Edge%d" % index).ElementMapSize:
+        pytest.skip("this FreeCAD gives sub-shapes without element names")
+    blend = advanced.create(doc, boss, [(root, Law([(0, 0.5), (0.5, 1.5), (1, 0.5)]))])
+    assert "Invalid" not in blend.State, blend.Diagnostics
+    names = [blend.Shape.getElementMappedName("Face%d" % i)
+             for i in range(1, len(blend.Shape.Faces) + 1)]
+    assert any(";%s" % surface.OP in n for n in names)
+    assert all(n for n in names)  # nothing left unnamed

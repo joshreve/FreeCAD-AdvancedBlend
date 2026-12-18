@@ -332,10 +332,33 @@ its length is not). Measured, 26.3:
   interpolated, degree-6/7 Beziers to 4e-8), strips rebuilt on the faces' own
   surfaces, fuzzy cuts to 1e-5, and a wedge reaching 0.2 radius past the
   faces so its sides cross them (3 -> 7 of 15).
-- **Open curved edges still go through the cut**: they end on other faces,
-  which sewing does not handle yet. Circular laws on an open spline edge (a
-  wavy wall's top and foot, a wavy rib's root): 15 of 21 build, the rest
-  fail loudly.
+- **An open curved edge is sewn in too (2026-12-18)**, where each end meets
+  one flat wall (`_resurface_open`). The wedge is swept on along the edge's
+  tangent past each end (`REACH` x the largest radius over the cosine of the
+  wall's lean), trimmed at the walls' planes (a cut across the sweep, not
+  along a face), and its blend faces sewn in; what the trim leaves on each
+  wall's plane is a **cap**, taken out of the wall (convex) or added to it
+  (concave, merged by `removeSplitter`). The trim fails or misses now and
+  then, at one reach and not another, so reaches 4, 2, 6 are tried in turn
+  until the part validates; each trim is checked for nothing left past a
+  wall. A G2 end once left an edge BRepCheck rejected and BOP passed;
+  `fix(1e-7, 1e-7, 1e-4)` repairs it, the validator still judges. Measured:
+  a wavy wall's top and foot and a wavy rib's root, 7 laws each, circular
+  and G2: **21 of 21** (15 with the cut); a constant 1 mm round equals OCCT's
+  volume to 1e-4 (4701.1737 against 4701.1735), with one more face (the
+  blend in three pieces: the sweep's spine is the edge and two tangent
+  lines).
+- **End walls that lean (a bug in the cut, found 2026-12-18).** A wedge ends
+  on the plane square to its edge. On a wall leaning out that left a sliver
+  standing (convex: 0.024 mm3 on a 1 mm round, 9 faces for OCCT's 7); a
+  concave one stands out past the wall or stops short of it. The validator
+  passed them all. A straight edge with a wall off square now goes the same
+  way as an open curved one (spine: one line, so one blend face): walls
+  leaning -12 to 5 mm in 20, convex and concave, **equal OCCT's volume to
+  1e-4 and its face count**. Square ends keep the cut, and their names.
+  Still cut, and still wrong at a leaning wall: an end with more than one
+  other face or a curved wall, edges built together with a corner patch,
+  and the bridges' own profiles.
 - FreeCAD's volume of these B-spline solids is good to ~0.1 mm3 (a spline
   slab reads 2701.01 against 2701.17 from area x height); compare wedges
   with an integral along the edge, not result volumes (ours 18.5919, the
