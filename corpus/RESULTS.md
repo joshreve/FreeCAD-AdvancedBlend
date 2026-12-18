@@ -1,24 +1,24 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 56 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 55 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
 | | |
 |---|---|
-| cases | 78 |
+| cases | 80 |
 | stock silently invalid | 12 |
 | stock crashed | 1 |
 | stock failed loudly | 16 |
-| bad stock results caught | 11 |
-| bad stock results rescued | 2 |
+| bad stock results caught | 10 |
+| bad stock results rescued | 3 |
 | stock failures rescued | 4 |
-| beyond stock, built | 5 |
+| beyond stock, built | 7 |
 | beyond stock, refused | 2 |
 | false refusals | 0 |
 | overflow cases | 27 |
-| overflow rescued | 5 |
-| overflow offered a suggestion | 20 |
+| overflow rescued | 6 |
+| overflow offered a suggestion | 19 |
 | wrong treatment | 0 |
 | returned invalid | 0 |
 | suggested invalid | 0 |
@@ -60,7 +60,7 @@ pocket-floor-oversized             failed              suggested (R5)
 sphere-pocket                      valid               valid (all_at_once)
 sphere-pocket-large                valid               valid (all_at_once)
 boss-root                          valid               valid (all_at_once)
-boss-root-oversized                SILENTLY-INVALID    suggested (R5)
+boss-root-oversized                SILENTLY-INVALID    valid (surface_built)
 l-bracket-inner-corner             valid               valid (all_at_once)
 l-bracket-large                    valid               valid (all_at_once)
 l-bracket-unsplit                  valid               valid (all_at_once)
@@ -86,7 +86,9 @@ law-ramp-concave                   n/a                 valid (surface_built)
 g2-constant                        n/a                 valid (surface_built)
 g2-box-all-edges                   n/a                 valid (surface_built)
 g2-law-l-bracket                   n/a                 valid (surface_built)
-law-on-a-circle                    n/a                 refused after 1 try
+law-on-a-circle                    n/a                 valid (surface_built)
+law-on-a-circle-not-closing        n/a                 refused after 1 try
+g2-boss-root                       n/a                 valid (surface_built)
 law-at-a-corner                    n/a                 refused after 1 try
 blind-hole-near-edge               failed              suggested (R1, R5)
 slot-near-edge                     failed              valid (surface_built)

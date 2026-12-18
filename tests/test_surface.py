@@ -93,6 +93,7 @@ def test_a_radius_law_through_the_solver():
 
 
 def test_a_law_out_of_scope_says_why():
+    """Round a closed edge, a law must come back to the size it started at."""
     import Part
 
     from freecad.blend import strategies
@@ -103,7 +104,125 @@ def test_a_law_out_of_scope_says_why():
     result, attempts = strategies.solve(cylinder, [(rim, Law([(0, 1), (1, 2)]))])
 
     assert result is None
-    assert "not straight" in strategies.explain(attempts)
+    assert "ends at a different size" in strategies.explain(attempts)
+
+
+# --- Curved edges: swept --------------------------------------------------------
+
+
+def _rims(shape, z=None):
+    return [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomCircle"
+            and (z is None or abs(e.BoundBox.ZMin - z) < 1e-9 and abs(e.BoundBox.ZMax - z) < 1e-9)]
+
+
+def _cylinder():
+    import Part
+
+    return Part.makeCylinder(5, 20)
+
+
+def _boss():
+    import Part
+
+    import FreeCAD
+
+    return Part.makeBox(20, 20, 5).fuse(
+        Part.makeCylinder(4, 10, FreeCAD.Vector(10, 10, 5))).removeSplitter()
+
+
+def _frustum():
+    import Part
+
+    return Part.makeCone(5, 2, 10)
+
+
+@pytest.mark.parametrize("build, z, radius", [
+    (_cylinder, None, 1.5), (_boss, 5, 2.0), (_frustum, None, 1.5)],
+    ids=["cylinder-rims", "boss-root-concave", "frustum-rims"])
+def test_a_swept_constant_blend_matches_occt(build, z, radius):
+    """On a circle between faces straight across it, the swept blend is the
+    rolling ball's: OCCT's volume to the fourth decimal (measured 1e-4)."""
+    from freecad.blend import surface, validate
+
+    shape = build()
+    rims = _rims(shape, z)
+    ours = surface.surface_built(shape, [(e, radius) for e in rims])
+    assert validate.validate(ours, shape).ok
+    assert ours.Volume == pytest.approx(shape.makeFillet(radius, rims).Volume, abs=1e-3)
+
+
+@pytest.mark.parametrize("build, z, section", [
+    (_cylinder, None, "circular"), (_cylinder, None, "g2"), (_boss, 5, "circular"),
+    (_frustum, None, "circular")],
+    ids=["cylinder", "cylinder-g2", "boss-root-concave", "frustum"])
+def test_a_law_round_a_circle(build, z, section):
+    from freecad.blend import strategies
+    from freecad.blend.geometry import Law
+
+    shape = build()
+    rim = _rims(shape, z)[0]
+    law = Law([(0, 1.0), (0.5, 2.0), (1, 1.0)], section)
+    result, attempts = strategies.solve(shape, [(rim, law)])
+
+    assert result is not None, strategies.explain(attempts)
+    assert attempts[-1].name == "surface_built"
+    if section == "circular":
+        small = shape.makeFillet(1.0, [rim]).Volume
+        large = shape.makeFillet(2.0, [rim]).Volume
+        assert min(small, large) < result.Volume < max(small, large)
+
+
+def test_a_smooth_spline_outline_takes_a_g2_law():
+    import Part
+
+    import FreeCAD
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import G2, Law
+
+    curve = Part.BSplineCurve()
+    curve.interpolate([FreeCAD.Vector(*p) for p in
+                       [(0, 0, 0), (20, -3, 0), (30, 8, 0), (10, 15, 0), (-5, 8, 0)]],
+                      PeriodicFlag=True)
+    slab = Part.Face(Part.Wire(curve.toShape())).extrude(FreeCAD.Vector(0, 0, 5))
+    top = [e for e in slab.Edges if e.Curve.TypeId == "Part::GeomBSplineCurve"
+           and e.BoundBox.ZMin > 4]
+    result = surface.surface_built(slab, [(top[0], Law([(0, 0.5), (0.5, 1.0), (1, 0.5)], G2))])
+    assert validate.validate(result, slab).ok
+    assert result.Volume < slab.Volume
+
+
+@pytest.mark.parametrize("case, reason", [
+    ("sphere", "curve across"), ("outline-corner", "meets itself at a corner")])
+def test_curved_edges_out_of_scope_say_why(case, reason):
+    import Part
+
+    import FreeCAD
+    from freecad.blend import surface
+
+    if case == "sphere":
+        shape = Part.makeBox(10, 10, 10).cut(Part.makeSphere(4, FreeCAD.Vector(0, 0, 10)))
+        edges = [e for e in shape.Edges if not e.Degenerated
+                 and e.Curve.TypeId == "Part::GeomCircle"]
+    else:
+        # A closed spline through the same first and last point, not
+        # periodic: the outline has a corner where it meets itself.
+        curve = Part.BSplineCurve()
+        curve.interpolate([FreeCAD.Vector(*p) for p in
+                           [(0, 0, 0), (10, 5, 0), (20, -5, 0), (30, 0, 0), (30, 10, 0),
+                            (0, 10, 0), (0, 0, 0)]])
+        shape = Part.Face(Part.Wire(curve.toShape())).extrude(FreeCAD.Vector(0, 0, 5))
+        edges = [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomBSplineCurve"]
+    assert reason in surface.applicable(shape, [(edges[0], 1.0)])
+
+
+def test_bridges_keep_to_flat_faces():
+    """The bridges' profiles take one face normal for the whole edge."""
+    from freecad.blend import surface
+
+    shape = _cylinder()
+    specs = [(_rims(shape)[0], 1.0)]
+    assert surface.applicable(shape, specs) is None
+    assert "not straight" in surface.applicable(shape, specs, curved=False)
 
 
 def test_meeting_edges_of_different_sizes_are_left_to_occt():

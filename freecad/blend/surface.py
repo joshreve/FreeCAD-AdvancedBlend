@@ -20,11 +20,22 @@ That opens two things OCCT's fillet cannot do:
 With a circular section and a constant radius this reproduces OCCT's fillet to
 the fourth decimal of volume on the cases measured, convex and concave.
 
-Scope, for now: straight edges between two planar faces. Where blended edges
-meet, every edge at that corner must be blended, all convex or all concave:
-``corner`` patches it. Anything else
-is "not applicable", and the solver moves on. The result goes through the same
-validator as every other strategy.
+Straight edges between two planar faces are lofted, which is exact. Any other
+edge that lies in a plane, between faces that run straight across it (a
+cylinder's or cone's rim, an extruded outline's top edge), is *swept*: the
+profiles ride the edge in a frame whose binormal is the edge's plane normal
+(``BRepOffsetAPI_MakePipeShell``), so the wedge's strips stay on the faces'
+own surfaces (to 1e-6, the sweep's tolerance) and the cut finds them. A
+constant circular blend swept this way matches OCCT's fillet volume to the
+fourth decimal on a cylinder's rims, a boss's root and a frustum. A closed
+edge is swept in two open halves, fused: a closed spine with several
+sections does not build on a B-spline, and one closed sweep face fails BOP's
+self-intersection check now and then, though its shape samples true to 2e-7.
+
+Where blended edges meet, every edge at that corner must be blended,
+straight between flat faces, all convex or all concave: ``corner`` patches
+it. Anything else is "not applicable", and the solver moves on. The result
+goes through the same validator as every other strategy.
 """
 import math
 
@@ -42,21 +53,47 @@ G2_PULL = 0.55
 G2_SETBACK = 1.25
 
 
+#: How far a face may lie off the straight line across the edge, over the
+#: blend's width, for a swept blend to sit on it (mm). A cylinder's or cone's
+#: rim is straight across to rounding; a sphere or a cylinder along its length
+#: is not.
+STRAIGHT_ACROSS = 1e-7
+
+#: The sweep's 3D and boundary tolerance (mm). At 1e-4, its default, the
+#: strips stray 1e-5 off a cylinder and the cut misses them (measured).
+SWEEP_TOLERANCE = 1e-6
+
+#: Where a swept edge is checked for faces running straight across it.
+CHECKS = (0.0, 0.25, 0.5, 0.75, 1.0)
+
+
 class NotApplicable(Exception):
     """This request is outside what surface-built blends handle yet."""
 
 
-def applicable(shape, specs):
-    """Why ``specs`` cannot be surface-built, or ``None`` if they can."""
+def is_flat(shape, edge):
+    """A straight edge between two planar faces: lofted, the exact case."""
+    faces = geometry.adjacent_faces(shape, edge)
+    return (edge.Curve.TypeId == "Part::GeomLine" and len(faces) == 2
+            and all(f.Surface.TypeId == "Part::GeomPlane" for f in faces))
+
+
+def applicable(shape, specs, curved=True):
+    """Why ``specs`` cannot be surface-built, or ``None`` if they can.
+
+    ``curved=False`` keeps to straight edges between flat faces, for the
+    bridges, whose profiles assume a face's normal does not turn.
+    """
     for i, spec in enumerate(specs):
-        edge = spec[0]
-        if edge.Curve.TypeId != "Part::GeomLine":
-            return "edge %d is not straight" % (i + 1)
-        faces = geometry.adjacent_faces(shape, edge)
-        if len(faces) != 2 or any(f.Surface.TypeId != "Part::GeomPlane" for f in faces):
-            return "edge %d is not between two flat faces" % (i + 1)
-    if any(geometry.shares_vertex(a[0], b[0])
-           for i, a in enumerate(specs) for b in specs[i + 1:]):
+        reason = _edge_scope(shape, spec, curved)
+        if reason is not None:
+            return "edge %d %s" % (i + 1, reason)
+    meeting = [(a, b) for i, a in enumerate(specs) for b in specs[i + 1:]
+               if geometry.shares_vertex(a[0], b[0])]
+    if meeting:
+        if any(not is_flat(shape, s[0]) for pair in meeting for s in pair):
+            return ("blended edges meet where a corner patch cannot go: "
+                    "a curved edge runs into the corner")
         from freecad.blend import corner
 
         try:
@@ -64,6 +101,67 @@ def applicable(shape, specs):
         except corner.NotPatchable as exc:
             return "blended edges meet where a corner patch cannot go: %s" % exc
     return None
+
+
+def _edge_scope(shape, spec, curved):
+    edge = spec[0]
+    faces = geometry.adjacent_faces(shape, edge)
+    if len(faces) != 2:
+        return "is not between two faces"
+    if is_flat(shape, edge):
+        return None
+    if not curved:
+        return ("is not straight" if edge.Curve.TypeId != "Part::GeomLine"
+                else "is not between two flat faces")
+    if edge.Curve.TypeId == "Part::GeomLine":
+        return "is straight, but not between two flat faces"
+    if _plane_of(edge) is None:
+        return "does not lie in a plane"
+    law = _law(spec)
+    if edge.isClosed() and edge.tangentAt(edge.FirstParameter).getAngle(
+            edge.tangentAt(edge.LastParameter)) > geometry.TANGENT_ANGLE:
+        return "meets itself at a corner"
+    if edge.isClosed() and abs(law.at(0.0) - law.at(1.0)) > 1e-9:
+        return ("goes all the way round, and its law ends at a different size "
+                "from the one it starts at")
+    try:
+        convex = _convexity(shape, edge, faces)
+        for t in CHECKS:
+            point = point_at(edge, t)
+            normals = [_normal(face, point) for face in faces]
+            wire = _profile(point, normals, law.largest, convex, law.section)
+            if _stray(wire, point, faces) > STRAIGHT_ACROSS:
+                return "runs between faces that curve across it"
+    except RuntimeError as exc:
+        return "has no corner to blend (%s)" % exc
+    return None
+
+
+def _plane_of(edge):
+    try:
+        plane = edge.findPlane()
+    except Exception:  # noqa: BLE001 - OCCT finds no plane for some curves
+        return None
+    return plane
+
+
+def _stray(wire, point, faces):
+    """How far the profile's two straight sides leave the faces' surfaces."""
+    worst = 0.0
+    for side, face in zip(wire.Edges[:2], faces, strict=True):
+        surface = face.Surface
+        for k in range(1, 5):
+            p = side.valueAt(side.FirstParameter
+                             + (side.LastParameter - side.FirstParameter) * k / 4)
+            u, v = surface.parameter(p)
+            worst = max(worst, (surface.value(u, v) - p).Length)
+    return worst
+
+
+def point_at(edge, t):
+    """The point ``t`` of the way along ``edge`` from its first vertex."""
+    first, last = _oriented(edge)
+    return edge.valueAt(first + (last - first) * t)
 
 
 def surface_built(shape, specs):
@@ -99,8 +197,9 @@ surface_built.builds_laws = True
 
 
 def _scope(reason):
-    return ("straight edges between flat faces, meeting only at corners where "
-            "every edge is blended (%s)" % reason)
+    return ("edges that lie in a plane, between faces running straight across "
+            "them, meeting only at corners of straight edges where every edge is "
+            "blended (%s)" % reason)
 
 
 def _law(spec):
@@ -142,6 +241,8 @@ def wedge(shape, edge, law, profile=None, span=(0.0, 1.0)):
     vertex): the whole edge, or less of it where a corner patch takes over."""
     profile = profile or _profile
     faces = geometry.adjacent_faces(shape, edge)
+    if not is_flat(shape, edge):
+        return _swept(shape, edge, faces, law, profile, span)
     start, end = edge.Vertexes[0].Point, edge.Vertexes[-1].Point
     middle = (start + end) * 0.5
     normals = [_normal(face, middle) for face in faces]
@@ -166,6 +267,85 @@ def wedge(shape, edge, law, profile=None, span=(0.0, 1.0)):
     return Wedge(solid, convex, (profiles[0], profiles[-1]), span)
 
 
+def _convexity(shape, edge, faces):
+    middle = point_at(edge, 0.5)
+    return _is_convex(shape, middle, [_normal(face, middle) for face in faces])
+
+
+def _swept(shape, edge, faces, law, profile, span):
+    """The wedge along a curved edge: its profiles swept along the edge.
+
+    The sweep's frame keeps its binormal on the normal of the edge's plane, so
+    a profile side that lies on a face at every station (along a cylinder's
+    axis, a cone's slope, the plane itself) stays on it in between.
+    """
+    import Part
+
+    if span != (0.0, 1.0):
+        raise RuntimeError("a curved edge cannot stop short for a corner patch")
+    convex = _convexity(shape, edge, faces)
+    constant = all(abs(r - law.points[0][1]) < 1e-12 for _, r in law.points)
+    first, last = _oriented(edge)
+    axis = _plane_of(edge).Axis
+
+    def section(u):
+        t = (u - first) / (last - first)
+        point = edge.valueAt(u)
+        normals = [_normal(face, point) for face in faces]
+        return profile(point, normals, law.at(t), convex, law.section)
+
+    # A closed edge goes in two open halves, fused: a closed spine with more
+    # than one section does not build on a B-spline, and one closed sweep face
+    # fails BOP's check now and then (measured, 26.3).
+    pieces = 2 if edge.isClosed() else 1
+    low, high = sorted((edge.FirstParameter, edge.LastParameter))
+    cuts = [low + (high - low) * k / pieces for k in range(pieces + 1)]
+    count = 2 if constant else STATIONS + 1  # sections per piece, both ends
+    solids, ends = [], []
+    for a, b in zip(cuts, cuts[1:], strict=False):
+        profiles = [section(a + (b - a) * i / (count - 1)) for i in range(count)]
+        solids.append(_sweep_piece(Part.Edge(edge.Curve, a, b), axis, profiles))
+        ends += [profiles[0], profiles[-1]]
+    solid = solids[0] if len(solids) == 1 else solids[0].fuse(solids[1:]).removeSplitter()
+    if solid.ShapeType == "Compound" and len(solid.Solids) == 1:
+        solid = solid.Solids[0]
+    if solid.ShapeType != "Solid" or not solid.isValid() or solid.Volume <= 0:
+        raise RuntimeError("the blend's wedge did not form a solid")
+    if first > last:
+        ends.reverse()
+    return Wedge(solid, convex, (ends[0], ends[-1]), span)
+
+
+def _sweep_piece(spine, axis, profiles):
+    """One open piece of a swept wedge.
+
+    Not checked with BOP here: the wedge's sides meet its blend face at a
+    zero angle along the tangent lines, and BOP reads those knife edges as
+    faces crossing now and then. The finished part has no such edge, and the
+    validator checks that (measured: 18 of 18 circle cases built and passed
+    once a wedge check stopped turning them away).
+    """
+    import Part
+
+    pipe = Part.BRepOffsetAPI.MakePipeShell(Part.Wire([spine]))
+    pipe.setBiNormalMode(axis)
+    pipe.setTolerance(SWEEP_TOLERANCE, SWEEP_TOLERANCE, 1e-3)
+    for wire in profiles:
+        pipe.add(wire, False, False)
+    pipe.build()
+    pipe.makeSolid()
+    return pipe.shape()
+
+
+def _oriented(edge):
+    """The edge's parameters at its first and last vertex."""
+    first, last = edge.FirstParameter, edge.LastParameter
+    if not edge.isClosed() and (edge.valueAt(first) - edge.Vertexes[0].Point).Length > \
+            (edge.valueAt(last) - edge.Vertexes[0].Point).Length:
+        return last, first
+    return first, last
+
+
 #: Op code in the element names of surface-built blend faces, as FLT is for
 #: OCCT's fillets: "Edge10;:G;BRG..." reads "generated from Edge10 by a blend".
 OP = "BRG"
@@ -186,14 +366,15 @@ def name_from_edge(wedge, shape, edge):
     if not getattr(shape, "Tag", 0) or not shape.ElementMapSize:
         return False  # an unnamed shape has nothing to name from
     blend = [f for f in wedge.Faces if f.distToShape(edge)[0] > 1e-6]
-    if len(blend) != 1:
+    # One face, or a closed edge's two halves.
+    if not 1 <= len(blend) <= 2:
         return False
     index = next(i for i, e in enumerate(shape.Edges, start=1) if e.isSame(edge))
     source = shape.getElement("Edge%d" % index)
     if not source.ElementMapSize:
         return False  # FreeCAD 1.1: sub-shapes come without their names
     wedge.Tag = shape.Tag
-    wedge.mapShapes([(source, blend[0])], [], OP)
+    wedge.mapShapes([(source, face) for face in blend], [], OP)
     return True
 
 

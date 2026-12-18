@@ -195,7 +195,7 @@ def bridge_r2(shape, specs):
         return None
     if any(d.kind and d.kind not in (diagnosis.OBSTACLE, diagnosis.OCCT) for d in found):
         return None
-    if surface.applicable(shape, specs) is not None:
+    if surface.applicable(shape, specs, curved=False) is not None:
         return None
     if not _fits_without_features(shape, specs, found):
         return None
@@ -319,7 +319,7 @@ def bridge_r3(shape, specs):
     found = diagnosis.diagnose(shape, specs, failed=True)
     if not any(d.kind == diagnosis.CLIFF for d in found):
         return None
-    if surface.applicable(shape, specs) is not None:
+    if surface.applicable(shape, specs, curved=False) is not None:
         return None
     result = shape
     for spec, item in zip(specs, found, strict=True):

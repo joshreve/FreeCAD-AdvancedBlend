@@ -65,7 +65,7 @@ change against a baseline rather than a claim:
 python -I corpus/run.py
 ```
 
-78 cases, including upstream reports' own models and 27 requests that do
+80 cases, including upstream reports' own models and 27 requests that do
 not fit as asked. Each is run twice, as a
 stock `Part::Fillet` and through this tool, each in its own process, and both
 are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
@@ -77,9 +77,9 @@ are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
 | stock crashes in the kernel (#1822; #1808 too on 1.1.1) | 1 (2 on 1.1.1) |
 | ... crashes here | 0 |
 | cases stock builds correctly that this refuses | 0 |
-| radius laws and G2 sections built (stock cannot express them) | 5 of 7 |
-| requests that do not fit: built exactly by a bridge | 5 of 27 |
-| ... offered a validated alternative instead | 20 of 27 |
+| radius laws and G2 sections built (stock cannot express them) | 7 of 9 |
+| requests that do not fit: built exactly (a bridge, or swept) | 6 of 27 |
+| ... offered a validated alternative instead | 19 of 27 |
 | invalid results returned, or suggested | 0 |
 
 The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
@@ -97,7 +97,7 @@ The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 |---|---|
 | B0 | Benchmark corpus ✔ |
 | B1 | Pre-flight, validation, strategy solver, crash isolation, the panel, toponaming edge refs ✔ |
-| B2 | Surface-built blends: radius laws and G2 ✔; corner patches for even corners ✔; uneven and law corners, curved edges, face-to-face to come |
+| B2 | Surface-built blends: radius laws and G2 ✔; corner patches for even corners ✔; curved edges between faces straight across them (rims, roots, outlines) ✔; uneven and law corners, curved edges at a corner, face-to-face to come |
 | B2b | Bridges: diagnosis, suppress/restore, cliff, full round, fit radius ✔; curved faces to come |
 | B3 | *Optional*, upstream only — see `CONTEXT.md` §C++ |
 

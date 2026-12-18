@@ -177,7 +177,8 @@ surface-built path cannot serve the case acceptably.
 ## Tests
 
 `.venv-263/Scripts/python -m pytest tests -q` (26.3, primary) and
-`.venv/Scripts/python -m pytest tests -q` (1.1.1) — **60 passing on both.**
+`.venv/Scripts/python -m pytest tests -q` (1.1.1): 137 on 26.3 (2026-12-17),
+some skipped on 1.1 (no element names on sub-shapes).
 `test_strategies.py::test_solver_never_returns_an_invalid_shape` sweeps the whole
 corpus and is the invariant that matters most.
 
@@ -268,13 +269,58 @@ Convex or concave: **not** by probing along the bisector, which is material
 behind and air in front for both. Step out of one face and back past the
 other: air for convex, material for concave.
 
-Scope: straight edges between two planar faces; where they meet, a corner
-patch (below) if every edge there is blended at one constant size. Out of scope is quiet for ordinary fillets and loud for laws ("needs ...
-(edge 1 is not straight)"). Corpus: 4 beyond-stock cases built, 2 refused with
-that reason (a law on a circle, laws meeting at a corner), stock scored n/a.
+Scope: straight edges between two planar faces (lofted); where they meet, a
+corner patch (below) if every edge there is blended at one constant size.
+Curved edges are swept (next section). Out of scope is quiet for ordinary
+fillets and loud for laws ("needs ... (edge 1 runs between faces that curve
+across it)"). Corpus: 7 beyond-stock cases built, 2 refused with their
+reason (a law round a rim that does not close, laws meeting at a corner),
+stock scored n/a.
 
 AdvancedBlend has `Laws` (a "t:r, t:r" string per edge) and `Section`; the
 panel has a Law column and a Cross-section choice. Probed in the GUI.
+
+## Swept blends on curved edges (2026-12-17)
+
+An edge that lies in a plane, between faces that run **straight across it**
+(a cylinder's or cone's rim, a boss's root, an extruded outline's top), is
+built by `BRepOffsetAPI_MakePipeShell`: the same profiles as the loft, swept
+along the edge with the binormal held on the edge plane's normal. In that
+frame a profile side lying on a face at every station stays on it in
+between, so the wedge's strips coincide with the faces and the cut finds
+them. "Straight across": the profile's two sides lie on the faces' surfaces
+to `STRAIGHT_ACROSS` = 1e-7 at five stations (a sphere or a cylinder along
+its length is not). Measured, 26.3:
+
+- **Constant circular = OCCT's fillet volume to 1e-4** on a cylinder's rims,
+  a boss root (concave) and a frustum. `boss-root-oversized` (6 on a boss 6
+  from the plate's edge, stock silently invalid) now builds as asked.
+- Sweep tolerance **1e-6**: at the default 1e-4 the strips stray 1e-5 off a
+  cylinder and the cut silently does nothing; at 1e-7 a law failed to build.
+- **A closed edge is two open halves, fused.** A closed spine with more than
+  one section does not build on a B-spline, and one closed sweep face fails
+  BOP's self-intersection check now and then though it samples true to 2e-7.
+  A closed edge must be smooth where it meets itself, and a law on it must
+  end at the size it starts (refused with that reason otherwise).
+- **Do not BOP-check the wedge.** Its sides meet the blend face at zero angle
+  (knife edges along the tangent lines); BOP flags those as faces crossing,
+  on wedges whose cut is clean. The validator checks the part.
+- Stress run, 66 requests (6 shapes x 6 laws, one edge and all): 60 build and
+  validate; the 6 left are **circular laws on a B-spline outline**: the cut
+  splits the wedge off instead of removing it (`common` with the wedge is 0;
+  BOP names C0 edges). G2 laws and constant sizes on the same outline build.
+  Tried without effect: section counts 3-37, max degree 3/5/8, forced C1,
+  non-rational arcs (approximated to 1e-8, interpolated, degree 6), strips
+  rebuilt on the faces' own surfaces, fuzzy cuts to 1e-5. They fail loudly.
+- FreeCAD's volume of these B-spline solids is good to ~0.1 mm3 (a spline
+  slab reads 2701.01 against 2701.17 from area x height); compare wedges
+  with an integral along the edge, not result volumes (ours 18.5919, the
+  integral 18.5941, OCCT's 18.608).
+- Names: both halves' blend faces are mapped as generated from the edge.
+
+Not swept: curved edges meeting other blended edges (no corner patch; tangent
+chains included), and bridges (`applicable(..., curved=False)`): their
+profiles take one face normal for the whole edge.
 
 ## Corner patches (2026-12-17; first tried 2026-12-16)
 
@@ -388,8 +434,9 @@ offer (`rib-root-meets-plate-edge`, `shell-outward-all-edges`) are OCCT failures
 
 ## Next
 
-B2, remaining: corner patches (above), curved edges and faces (the profile
-assumes flat faces), and face-to-face blends. Bridges, remaining: R2 and R3
+B2, remaining: uneven and law corner patches (above), curved edges meeting
+at a vertex (tangent chains first), circular laws on B-spline edges, faces
+that curve across the edge, and face-to-face blends. Bridges, remaining: R2 and R3
 on curved faces (`Surface::Extend`), R3 where cliff edges meet at a corner
 (`pocket-floor-oversized`), diagnosis of circular edges (`boss-root-oversized`).
 See `workspaces/freecad-blend-ISSUES.md`. B3 stays unstarted: the corpus

@@ -85,3 +85,30 @@ def test_a_downstream_reference_follows_the_blend_face(doc, edit):
         return
     assert not linked.startswith("?"), "the link lost the face"
     assert linked == _blend_face(blend.Shape)
+
+
+def test_a_swept_blend_round_a_circle_is_named_after_its_edge(doc):
+    """A closed edge is swept in two halves: both faces carry the edge's name."""
+    import FreeCAD
+    from freecad.blend import advanced, surface
+    from freecad.blend.geometry import Law
+
+    box = doc.addObject("Part::Box", "Plate")
+    box.Length, box.Width, box.Height = 20, 20, 5
+    pin = doc.addObject("Part::Cylinder", "Pin")
+    pin.Radius, pin.Height = 4, 10
+    pin.Placement.Base = FreeCAD.Vector(10, 10, 5)
+    boss = doc.addObject("Part::MultiFuse", "Boss")
+    boss.Shapes = [box, pin]
+    boss.Refine = True
+    doc.recompute()
+    root = [e for e in boss.Shape.Edges if e.Curve.TypeId == "Part::GeomCircle"
+            and abs(e.BoundBox.ZMax - 5) < 1e-9][0]
+    index = next(i for i, e in enumerate(boss.Shape.Edges, 1) if e.isSame(root))
+    if not boss.Shape.getElement("Edge%d" % index).ElementMapSize:
+        pytest.skip("this FreeCAD gives sub-shapes without element names")
+    blend = advanced.create(doc, boss, [(root, Law([(0, 0.5), (0.5, 1.5), (1, 0.5)]))])
+    assert "Invalid" not in blend.State, blend.Diagnostics
+    named = [i for i in range(1, len(blend.Shape.Faces) + 1)
+             if ";%s" % surface.OP in blend.Shape.getElementMappedName("Face%d" % i)]
+    assert len(named) == 2
