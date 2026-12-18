@@ -205,6 +205,15 @@ def _spline_slab():
     return Part.Face(Part.Wire(curve.toShape())).extrude(_v(0, 0, 5))
 
 
+def _smooth_outline():
+    """A slab on a periodic spline: a curved outline with no corner."""
+    import Part
+    curve = Part.BSplineCurve()
+    curve.interpolate([_v(0, 0, 0), _v(20, -3, 0), _v(30, 8, 0), _v(10, 15, 0),
+                       _v(-5, 8, 0)], PeriodicFlag=True)
+    return Part.Face(Part.Wire(curve.toShape())).extrude(_v(0, 0, 5))
+
+
 def _rounded_slab():
     import Part
     box = Part.makeBox(20, 20, 5)
@@ -603,6 +612,10 @@ CASES = [
     Case("law-on-a-circle-not-closing", _cylinder(), lambda s: CIRCLES_AT(20)(s),
          _law([(0, 1), (1, 2)]),
          "A law round a rim that ends at another size than it starts: no blend can."),
+    Case("law-on-a-spline-outline", _smooth_outline,
+         lambda s: [e for e in _flat_at(5)(s) if _curve_type(e) == "Part::GeomBSplineCurve"],
+         _law([(0, 0.5), (0.3, 1.5), (0.7, 0.8), (1, 0.5)]),
+         "An uneven law round a smooth spline outline: swept, and sewn in."),
     Case("g2-boss-root", lambda: _boss(), CIRCLES_AT(5), _law([(0, 1.5)], "g2"),
          "A curvature-continuous section at the foot of a boss: concave, swept."),
     Case("law-at-a-corner", _box(), CORNER_EDGES, _law([(0, 1), (1, 2)]),

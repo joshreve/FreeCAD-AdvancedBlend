@@ -172,23 +172,43 @@ def test_a_law_round_a_circle(build, z, section):
         assert min(small, large) < result.Volume < max(small, large)
 
 
-def test_a_smooth_spline_outline_takes_a_g2_law():
+@pytest.mark.parametrize("where", ["top", "bottom", "boss-root"])
+@pytest.mark.parametrize("law", [
+    [(0, 0.5), (0.5, 1.0), (1, 0.5)],
+    [(0, 0.5), (0.3, 1.5), (0.7, 0.8), (1, 0.5)],
+    [(0, 0.4), (0.25, 1.2), (0.5, 0.6), (0.75, 1.2), (1, 0.4)],
+], ids=["swell", "uneven", "wavy"])
+@pytest.mark.parametrize("section", ["circular", "g2"])
+def test_a_law_round_a_smooth_spline_outline(where, law, section):
+    """Sewn in, not cut: a cut along a B-spline with a circular law came back
+    in kinked pieces or left the wedge behind (3 of 15 built)."""
     import Part
 
     import FreeCAD
     from freecad.blend import surface, validate
-    from freecad.blend.geometry import G2, Law
+    from freecad.blend.geometry import Law
 
     curve = Part.BSplineCurve()
     curve.interpolate([FreeCAD.Vector(*p) for p in
                        [(0, 0, 0), (20, -3, 0), (30, 8, 0), (10, 15, 0), (-5, 8, 0)]],
                       PeriodicFlag=True)
-    slab = Part.Face(Part.Wire(curve.toShape())).extrude(FreeCAD.Vector(0, 0, 5))
-    top = [e for e in slab.Edges if e.Curve.TypeId == "Part::GeomBSplineCurve"
-           and e.BoundBox.ZMin > 4]
-    result = surface.surface_built(slab, [(top[0], Law([(0, 0.5), (0.5, 1.0), (1, 0.5)], G2))])
-    assert validate.validate(result, slab).ok
-    assert result.Volume < slab.Volume
+    outline = Part.Face(Part.Wire(curve.toShape()))
+    if where == "boss-root":
+        shape = Part.makeBox(60, 40, 4, FreeCAD.Vector(-15, -15, -4)).fuse(
+            outline.extrude(FreeCAD.Vector(0, 0, 6))).removeSplitter()
+        z = 0
+    else:
+        shape = outline.extrude(FreeCAD.Vector(0, 0, 5))
+        z = 5 if where == "top" else 0
+    edge = [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomBSplineCurve"
+            and abs(e.BoundBox.ZMin - z) < 1e-6 and abs(e.BoundBox.ZMax - z) < 1e-6][0]
+    result = surface.surface_built(shape, [(edge, Law(law, section))])
+    assert validate.validate(result, shape).ok
+    if where == "boss-root":
+        assert result.Volume > shape.Volume
+    else:
+        assert result.Volume < shape.Volume
+    assert max(e.Tolerance for e in result.Edges) < 1e-5
 
 
 @pytest.mark.parametrize("case, reason", [

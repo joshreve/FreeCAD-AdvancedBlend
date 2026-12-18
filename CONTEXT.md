@@ -304,21 +304,38 @@ its length is not). Measured, 26.3:
   from the plate's edge, stock silently invalid) now builds as asked.
 - Sweep tolerance **1e-6**: at the default 1e-4 the strips stray 1e-5 off a
   cylinder and the cut silently does nothing; at 1e-7 a law failed to build.
-- **A closed edge is two open halves, fused.** A closed spine with more than
-  one section does not build on a B-spline, and one closed sweep face fails
-  BOP's self-intersection check now and then though it samples true to 2e-7.
-  A closed edge must be smooth where it meets itself, and a law on it must
-  end at the size it starts (refused with that reason otherwise).
+- **A closed edge is two open halves.** A closed spine with more than one
+  section does not build on a B-spline. A closed edge must be smooth where it
+  meets itself, and a law on it must end at the size it starts (refused with
+  that reason otherwise).
+- **A closed edge's blend is sewn in, not cut (2026-12-18).** `_resurface`
+  splits the two faces along the blend's tangent lines (a 1D split: the
+  lines already lie on the faces, to 1e-13 sampled), drops the two strips
+  between those lines and the edge, sews the blend faces into the gap and
+  makes a solid. Then each edge's tolerance is widened to twice the largest
+  gap between its 3D curve and its curves on its faces (sampled at 200
+  steps): on a swept B-spline face that gap reaches 1.6e-6, over the edge's
+  1e-7, and BOP calls it an invalid curve on surface. Measured on the spline
+  outline's top and bottom rims and a spline boss's root, circular laws,
+  constant and G2: 18 of 18 valid, edge tolerances at most 3.2e-6; names come
+  through the split (`GFS`), the blend faces bring theirs from the wedge.
 - **Do not BOP-check the wedge.** Its sides meet the blend face at zero angle
   (knife edges along the tangent lines); BOP flags those as faces crossing,
   on wedges whose cut is clean. The validator checks the part.
-- Stress run, 66 requests (6 shapes x 6 laws, one edge and all): 60 build and
-  validate; the 6 left are **circular laws on a B-spline outline**: the cut
-  splits the wedge off instead of removing it (`common` with the wedge is 0;
-  BOP names C0 edges). G2 laws and constant sizes on the same outline build.
-  Tried without effect: section counts 3-37, max degree 3/5/8, forced C1,
-  non-rational arcs (approximated to 1e-8, interpolated, degree 6), strips
-  rebuilt on the faces' own surfaces, fuzzy cuts to 1e-5. They fail loudly.
+- Stress run, 66 requests (6 shapes x 6 laws, one edge and all): **66** build
+  and validate since the sewing (60 with the cut). What the cut did with
+  **circular laws on a B-spline outline**: it intersects each face with a
+  blend face tangent to it all the way round, and that came back in kinked
+  pieces (C0 edges 0.4-1.1 mm long) or missed, leaving the wedge behind as a
+  second solid. Tried on the cut without enough effect: section counts
+  3-37, max degree 3/5/8, forced C1, non-rational arcs (approximated to 1e-8,
+  interpolated, degree-6/7 Beziers to 4e-8), strips rebuilt on the faces' own
+  surfaces, fuzzy cuts to 1e-5, and a wedge reaching 0.2 radius past the
+  faces so its sides cross them (3 -> 7 of 15).
+- **Open curved edges still go through the cut**: they end on other faces,
+  which sewing does not handle yet. Circular laws on an open spline edge (a
+  wavy wall's top and foot, a wavy rib's root): 15 of 21 build, the rest
+  fail loudly.
 - FreeCAD's volume of these B-spline solids is good to ~0.1 mm3 (a spline
   slab reads 2701.01 against 2701.17 from area x height); compare wedges
   with an integral along the edge, not result volumes (ours 18.5919, the

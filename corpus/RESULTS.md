@@ -6,14 +6,14 @@ Stock is a `Part::Fillet` feature; both columns are judged by
 
 | | |
 |---|---|
-| cases | 80 |
+| cases | 81 |
 | stock silently invalid | 12 |
 | stock crashed | 1 |
 | stock failed loudly | 16 |
 | bad stock results caught | 10 |
 | bad stock results rescued | 3 |
 | stock failures rescued | 4 |
-| beyond stock, built | 7 |
+| beyond stock, built | 8 |
 | beyond stock, refused | 2 |
 | false refusals | 0 |
 | overflow cases | 27 |
@@ -88,6 +88,7 @@ g2-box-all-edges                   n/a                 valid (surface_built)
 g2-law-l-bracket                   n/a                 valid (surface_built)
 law-on-a-circle                    n/a                 valid (surface_built)
 law-on-a-circle-not-closing        n/a                 refused after 1 try
+law-on-a-spline-outline            n/a                 valid (surface_built)
 g2-boss-root                       n/a                 valid (surface_built)
 law-at-a-corner                    n/a                 refused after 1 try
 blind-hole-near-edge               failed              suggested (R1, R5)

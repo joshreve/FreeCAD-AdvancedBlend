@@ -28,9 +28,17 @@ profiles ride the edge in a frame whose binormal is the edge's plane normal
 own surfaces (to 1e-6, the sweep's tolerance) and the cut finds them. A
 constant circular blend swept this way matches OCCT's fillet volume to the
 fourth decimal on a cylinder's rims, a boss's root and a frustum. A closed
-edge is swept in two open halves, fused: a closed spine with several
-sections does not build on a B-spline, and one closed sweep face fails BOP's
-self-intersection check now and then, though its shape samples true to 2e-7.
+edge is swept in two open halves: a closed spine with several sections does
+not build on a B-spline.
+
+A closed edge's blend is not cut in but *sewn* in (``_resurface``): the two
+faces are split along the blend's tangent lines, the strips between those
+lines and the edge are dropped, and the blend faces take their place. A cut
+has to intersect each face with a blend face that meets it tangentially, all
+the way round, and on a B-spline outline with a varying circular law that
+came back in kinked (C0) pieces or missed, leaving the wedge behind as a
+second solid: 3 of 15 such cases built (measured, 26.3). Sewn, 18 of 18 did,
+laws and G2 alike.
 
 Where blended edges meet, every edge at that corner must be blended,
 straight between flat faces, all convex or all concave: ``corner`` patches
@@ -218,8 +226,76 @@ def blend_edge(shape, edge, law, profile=None):
     """
     built = wedge(shape, edge, law, profile)
     name_from_edge(built.solid, shape, edge)
+    if edge.isClosed() and not is_flat(shape, edge):
+        return _resurface(shape, edge, built)
     result = shape.cut(built.solid) if built.convex else shape.fuse(built.solid)
     return result.removeSplitter()
+
+
+#: How near the faces beside the edge a blend face's edge must lie to be one
+#: of its tangent lines (mm): ten times the sweep's tolerance. Its other
+#: edges, the profiles where the two halves meet, stand off by a good part of
+#: the radius.
+ON_PART = 10 * SWEEP_TOLERANCE
+
+
+def _resurface(shape, edge, built):
+    """The part with a closed edge's corner replaced by the wedge's blend faces.
+
+    Nothing is intersected face to face: the tangent lines already lie on the
+    faces (to the sweep's tolerance), so splitting the faces along them is a
+    1D split, and the blend faces are sewn into the gap the two strips leave.
+    The faces keep their names through the split (``GFS``); the blend faces
+    bring theirs from the wedge (``name_from_edge``).
+    """
+    import Part
+
+    blend = _blend_faces(built.solid, edge)
+    if len(blend) != 2:
+        raise RuntimeError("could not find the swept blend's faces")
+    beside = Part.Compound(geometry.adjacent_faces(shape, edge))
+    traces = [e for face in blend for e in face.Edges
+              if beside.distToShape(Part.Vertex(_middle(e)))[0] < ON_PART]
+    if len(traces) != 4:
+        raise RuntimeError("the blend's tangent lines do not lie on the faces")
+    split = shape.generalFuse([Part.Compound(traces)], 0.0)[0]
+    strips = [f for f in split.Faces if f.distToShape(edge)[0] < 1e-7]
+    if len(strips) != 2:
+        raise RuntimeError("the blend runs off a face beside its edge")
+    shell = Part.Shell([f for f in split.Faces if not any(f.isSame(s) for s in strips)]
+                       + blend)
+    shell.sewShape()
+    if shell.ShapeType != "Shell" or not shell.isClosed():
+        raise RuntimeError("the blend faces did not close the part")
+    solid = Part.Solid(shell)
+    if solid.Volume < 0:
+        solid.reverse()
+    _cover_tolerances(solid)
+    return solid
+
+
+def _middle(edge):
+    return edge.valueAt(0.5 * (edge.FirstParameter + edge.LastParameter))
+
+
+def _cover_tolerances(solid):
+    """Widen each edge's tolerance to cover its curves on its faces.
+
+    A sewn tangent line has one 3D curve and a 2D curve on each face; on a
+    swept B-spline face they part by up to 1.6e-6 (measured), more than the
+    edge's 1e-7, and BOP's check calls that an invalid curve on surface. Twice
+    the largest gap found, sampled at 200 steps, covers it.
+    """
+    for face in solid.Faces:
+        for edge in face.Edges:
+            curve, first, last = face.curveOnSurface(edge)[:3]
+            gap = 0.0
+            for k in range(201):
+                u = first + (last - first) * k / 200
+                uv = curve.value(u)
+                gap = max(gap, (face.Surface.value(uv.x, uv.y) - edge.valueAt(u)).Length)
+            if 2 * gap > edge.Tolerance:
+                edge.fixTolerance(2 * gap)
 
 
 class Wedge:
@@ -365,7 +441,7 @@ def name_from_edge(wedge, shape, edge):
     """
     if not getattr(shape, "Tag", 0) or not shape.ElementMapSize:
         return False  # an unnamed shape has nothing to name from
-    blend = [f for f in wedge.Faces if f.distToShape(edge)[0] > 1e-6]
+    blend = _blend_faces(wedge, edge)
     # One face, or a closed edge's two halves.
     if not 1 <= len(blend) <= 2:
         return False
@@ -376,6 +452,12 @@ def name_from_edge(wedge, shape, edge):
     wedge.Tag = shape.Tag
     wedge.mapShapes([(source, face) for face in blend], [], OP)
     return True
+
+
+def _blend_faces(wedge, edge):
+    """The wedge's faces that do not touch the edge, as named sub-shapes."""
+    return [wedge.getElement("Face%d" % i) for i, f in enumerate(wedge.Faces, start=1)
+            if f.distToShape(edge)[0] > 1e-6]
 
 
 def _normal(face, point):
