@@ -233,6 +233,19 @@ def _leaning_block():
                                        _v(-5, 20, 0), _v(0, 0, 0)])).extrude(_v(0, 0, 8))
 
 
+def _rib_into_boss():
+    """A rib on a plate running into a boss taller than it."""
+    import Part
+    return Part.makeBox(40, 40, 3).fuse([Part.makeBox(16, 2, 8, _v(0, 19, 3)),
+                                         Part.makeCylinder(6, 15, _v(20, 20, 3))]).removeSplitter()
+
+
+def _block_into_boss():
+    """A block with a boss at one end: its front top edge runs into it."""
+    import Part
+    return Part.makeBox(30, 20, 8).fuse(Part.makeCylinder(4, 12, _v(30, 3, 0))).removeSplitter()
+
+
 def _rounded_slab():
     import Part
     box = Part.makeBox(20, 20, 5)
@@ -643,6 +656,15 @@ CASES = [
          lambda s: [e for e in _flat_at(8)(s) if e.BoundBox.YMax < 1e-9],
          _law([(0, 0.5), (1, 1.5)]),
          "A ramp along an edge whose end walls lean out: cut, its ends left a sliver."),
+    Case("law-into-a-boss", _rib_into_boss,
+         lambda s: [e for e in _flat_at(11)(s) if e.Length > 5],
+         _law([(0, 0.4), (1, 0.9)]),
+         "A ramp along a rib's top edges, into a taller boss: cut, it left a sliver."),
+    Case("g2-corner-into-a-boss", _block_into_boss,
+         lambda s: [e for e in s.Edges if any(
+             (x.Point - _v(0, 0, 8)).Length < 1e-6 for x in e.Vertexes)],
+         _law([(0, 1.0)], "g2"),
+         "A G2 corner whose front edge runs on into a boss: patched, and ended on it."),
     Case("g2-boss-root", lambda: _boss(), CIRCLES_AT(5), _law([(0, 1.5)], "g2"),
          "A curvature-continuous section at the foot of a boss: concave, swept."),
     Case("law-at-a-corner", _box(), CORNER_EDGES, _law([(0, 1), (1, 2)]),

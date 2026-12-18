@@ -296,6 +296,123 @@ def test_a_straight_edge_ends_on_leaning_walls_as_occt_does(lean, kind):
     assert len(result.Faces) == len(stock.Faces)
 
 
+def _ending(case):
+    """Edges ending where #22 left them square: on a curved wall (a taller
+    boss; a round end), on two walls (a point, a dent), on one wall a fuse
+    left in two faces. Returns the shape and the edge."""
+    import Part
+
+    import FreeCAD
+
+    v = FreeCAD.Vector
+    kind = "concave" if case.endswith("-concave") else "convex"
+
+    def line(shape, z, y, longer):
+        return [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomLine"
+                and e.Length > longer and all(abs(getattr(e.BoundBox, k) - val) < 1e-6
+                                              for k, val in (("ZMin", z), ("ZMax", z),
+                                                             ("YMin", y), ("YMax", y)))][0]
+
+    def solid(polygons):
+        shell = Part.Shell([Part.Face(Part.makePolygon(p + [p[0]])) for p in polygons])
+        made = Part.Solid(shell)
+        if made.Volume < 0:
+            made.reverse()
+        return made
+
+    if case.startswith("boss"):
+        shape = Part.makeBox(40, 40, 3).fuse([Part.makeBox(16, 2, 8, v(0, 19, 3)),
+                                              Part.makeCylinder(6, 15, v(20, 20, 3))])
+        shape = shape.removeSplitter()
+        return shape, line(shape, 11 if kind == "convex" else 3, 19, 5)
+    if case.startswith("round"):
+        shape = Part.makeBox(20, 10, 8).fuse(Part.makeCylinder(8, 8, v(20, 5, 0)))
+        if kind == "concave":
+            shape = shape.fuse(Part.makeBox(50, 40, 3, v(-10, -15, -3)))
+        shape = shape.removeSplitter()
+        return shape, line(shape, 8 if kind == "convex" else 0, 0, 5)
+    a, b, c, d = v(0, 0, 0), v(20, 0, 0), v(20, 10, 0), v(0, 10, 0)
+    up = v(0, 0, 8)
+    if case.startswith("split"):
+        b, c = v(30, 0, 0), v(25, 20, 0)
+        d = v(5, 20, 0)
+        A, B, C, D = a + up, b + up, c + up, d + up
+        shape = solid([[a, d, c, b], [A, B, C, D], [a, b, B, A], [c, d, D, C], [d, a, A, D],
+                       [b, c, B], [c, C, B]])
+        if kind == "concave":
+            shape = shape.fuse(Part.makeBox(60, 60, 3, v(-15, -20, -3)))
+        return shape, line(shape, 8 if kind == "convex" else 0, 0, 29)
+    A, B, C, D = a + up, b + up, c + up, d + up
+    r = v(24 if case == "point" else 16, 5, 4)
+    shape = solid([[a, d, c, b], [A, B, C, D], [a, b, B, A], [c, d, D, C], [d, a, A, D],
+                   [B, b, r], [b, c, r], [c, C, r], [C, B, r]])
+    return shape, line(shape, 8, 0, 15)
+
+
+ENDINGS = ["boss-convex", "boss-concave", "round-convex", "round-concave",
+           "split-convex", "split-concave", "point", "dent"]
+
+
+@pytest.mark.parametrize("case", ENDINGS)
+def test_an_edge_ends_on_a_curved_split_or_double_wall_as_occt_does(case):
+    """Cut square, these left a sliver, a lump or a notch (0.04-0.07 mm3 at
+    1 mm), or failed: now trimmed at the wall's own surface."""
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    shape, edge = _ending(case)
+    result = surface.surface_built(shape, [(edge, Law([(0, 1.0)]))])
+    stock = shape.makeFillet(1.0, [edge])
+    assert validate.validate(result, shape).ok
+    assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
+    # A wall in two faces comes out in one: the cap and both pieces unify.
+    assert len(result.Faces) == len(stock.Faces) - case.startswith("split")
+
+
+@pytest.mark.parametrize("case", ENDINGS)
+@pytest.mark.parametrize("law, section", [
+    ([(0, 0.5), (0.5, 1.3), (1, 0.8)], "circular"), ([(0, 1.0)], "g2"),
+    ([(0, 0.5), (0.5, 1.3), (1, 0.8)], "g2")])
+def test_laws_and_g2_end_on_those_walls_and_leave_the_part_alone(case, law, section):
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    shape, edge = _ending(case)
+    before = [f.Area for f in shape.Faces] + [e.Tolerance for e in shape.Edges]
+    result = surface.surface_built(shape, [(edge, Law(law, section))])
+    assert validate.validate(result, shape).ok
+    # Unifying a cap with its wall once reshaped the part's own wall face in
+    # place, and the next blend of the part went wrong (measured).
+    assert [f.Area for f in shape.Faces] + [e.Tolerance for e in shape.Edges] == before
+
+
+@pytest.mark.parametrize("far", ["lean-out", "lean-in", "boss"])
+def test_a_corner_patch_edge_ends_on_its_far_wall_as_occt_does(far):
+    """The corner's top-front edge runs on to a leaning wall or a boss: its
+    wedge goes past and is trimmed there; at the corner, it stops for the patch."""
+    import Part
+
+    import FreeCAD
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    v = FreeCAD.Vector
+    lean = {"lean-out": -4.0, "lean-in": 5.0, "boss": 0.0}[far]
+    shape = Part.Face(Part.makePolygon([v(0, 0, 0), v(30, 0, 0), v(30 - lean, 20, 0),
+                                        v(0, 20, 0), v(0, 0, 0)])).extrude(v(0, 0, 8))
+    if far == "boss":
+        shape = Part.makeBox(30, 20, 8).fuse(Part.makeCylinder(4, 12, v(30, 3, 0)))
+        shape = shape.removeSplitter()
+    edges = [e for e in shape.Edges
+             if any((x.Point - v(0, 0, 8)).Length < 1e-6 for x in e.Vertexes)]
+    result = surface.surface_built(shape, [(e, Law([(0, 1.0)])) for e in edges])
+    stock = shape.makeFillet(1.0, edges)
+    assert validate.validate(result, shape).ok
+    # The patch itself differs from OCCT's corner by 0.005 mm3 (square ends too).
+    assert result.Volume == pytest.approx(stock.Volume, abs=1e-2)
+    assert len(result.Faces) == len(stock.Faces)
+
+
 @pytest.mark.parametrize("case, reason", [
     ("sphere", "curve across"), ("outline-corner", "meets itself at a corner")])
 def test_curved_edges_out_of_scope_say_why(case, reason):

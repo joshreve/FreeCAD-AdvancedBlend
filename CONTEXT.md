@@ -356,9 +356,33 @@ its length is not). Measured, 26.3:
   way as an open curved one (spine: one line, so one blend face): walls
   leaning -12 to 5 mm in 20, convex and concave, **equal OCCT's volume to
   1e-4 and its face count**. Square ends keep the cut, and their names.
-  Still cut, and still wrong at a leaning wall: an end with more than one
-  other face or a curved wall, edges built together with a corner patch,
-  and the bridges' own profiles.
+- **Any end wall (2026-12-18, #22).** An end is one or two walls (`_End`),
+  each one surface (`_Wall`: a face, or several on one surface, as a fuse
+  leaves them). A flat wall trims with a slab; a curved one with the piece
+  of its surface the wedge crosses, pushed out along the edge's tangent.
+  The piece is fitted to where each line of the end section, carried along
+  the tangent, first crosses the wall (behind the end too: a round end
+  bulges back over the edge; and only the first time: a boss narrower than
+  the reach is crossed twice). Two walls: kept is behind both where each
+  lies on the other's kept side (a point), behind either where not (a dent).
+  A cap is taken out of the wall where a face of the part lies under it
+  (a box's end, convex; a boss, concave), and added where none does (an end
+  in the air, concave; a boss, convex): not by convexity. Measured against
+  OCCT at 1 mm: rib top and root into a taller boss, a block's round end
+  (convex, concave), a wall in two faces, a pointed and a dented end:
+  **volume to 3e-4, its face count** (one fewer for the split wall: unified);
+  laws and G2 on all of them build. A corner patch's edges reach their far
+  walls the same way (a ruled loft past the end: `MakeFilling` against a
+  swept blend face is an access violation); a bridge's cliff profile too
+  (square, it left a lump at one leaning end and a notch at the other, of
+  equal volume). Still square: a hole narrower than the blend through its
+  edge (no wall the whole section crosses: `Unreachable`), an end with three
+  walls or one along the edge. Refused: a G2 concave foot of a spline into a
+  boss (BOP loses the wedge's piece at one end, cut or split).
+- **Blending changed the part (a bug, found 2026-12-18).** `removeSplitter`
+  on a result reshaped faces it shared with the input in place (a round
+  end's cylinder grew from 316 to 718 mm2), and the next blend of the same
+  part went wrong. Unified on a copy now; `_inside` meshes a copy too.
 - FreeCAD's volume of these B-spline solids is good to ~0.1 mm3 (a spline
   slab reads 2701.01 against 2701.17 from area x height); compare wedges
   with an integral along the edge, not result volumes (ours 18.5919, the

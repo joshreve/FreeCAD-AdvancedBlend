@@ -326,3 +326,30 @@ def test_expand_puts_the_fillet_before_a_hole_modelled_as_its_own_cut(doc):
     box.Height = 12  # still parametric, all stock
     doc.recompute()
     assert cut.Shape.isValid() and cut.Shape.BoundBox.ZMax == pytest.approx(12)
+
+
+@pytest.mark.parametrize("lean", [0.0, 2.0, -2.0])
+def test_r3_ends_on_a_wall_whose_ends_lean(lean):
+    """The cliff blend at the foot of a wall with leaning ends: cut square, it
+    left a lump at one end and a notch at the other (their volumes cancel)."""
+    import Part
+
+    import FreeCAD
+    from freecad.blend import strategies
+
+    v = FreeCAD.Vector
+    wall = Part.Face(Part.makePolygon([v(14, 3, 3), v(16, 3 + lean, 3), v(16, 27, 3),
+                                       v(14, 27 - lean, 3), v(14, 3, 3)])).extrude(v(0, 0, 3))
+    shape = Part.makeBox(30, 50, 3, v(0, -10, 0)).fuse(wall).removeSplitter()
+    feet = [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomLine" and e.Length > 15
+            and abs(e.BoundBox.ZMin - 3) < 1e-6 and abs(e.BoundBox.ZMax - 3) < 1e-6
+            and abs(e.BoundBox.XMin - e.BoundBox.XMax) < 1e-6]
+    result, attempts = strategies.solve(shape, [(e, 4.0) for e in feet])
+    assert result is not None and attempts[-1].name == "bridge_r3"
+    assert len(result.Faces) == 11  # as with square ends: no slivers
+    # Beside the wall, either side, 0.3 mm from the end wall's plane: nothing
+    # past it, the blend behind it.
+    for x in (16.3, 13.7):
+        end = 3 + lean * (x - 14) / 2
+        assert not result.isInside(v(x, end - 0.3, 3.2), 1e-7, True)
+        assert result.isInside(v(x, end + 0.3, 3.2), 1e-7, True)

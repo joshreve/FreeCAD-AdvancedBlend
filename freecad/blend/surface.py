@@ -40,8 +40,9 @@ kinked (C0) pieces or missed, leaving the wedge behind as a second solid
 (measured, 26.3: 3 of 15 round outlines built, 15 of 21 open edges). Sewn,
 all of them did, laws and G2 alike. An open edge is swept on past its ends
 and trimmed at its end walls, so the blend ends where the wall is
-(``_resurface_open``); a straight edge whose walls lean goes the same way,
-where a cut ending square to the edge left a sliver.
+(``_resurface_open``): flat or curved, one or two walls at an end, each
+trimmed at its own surface. A straight edge whose walls lean or curve goes
+the same way, where a cut ending square to the edge left a sliver.
 
 Where blended edges meet, every edge at that corner must be blended,
 straight between flat faces, all convex or all concave: ``corner`` patches
@@ -230,26 +231,28 @@ def blend_edge(shape, edge, law, profile=None):
     A straight edge between planes, square to its end walls, is cut in (or
     fused on). A curved one is sewn in: round, as it is (``_resurface``);
     open, swept on past its ends and trimmed at its end walls
-    (``_resurface_open``), where each end meets one flat wall. A straight
-    edge whose walls lean is sewn in that way too. Anything else is cut.
+    (``_resurface_open``). A straight edge whose walls lean or curve goes the
+    same way. An end with no wall the sweep can reach (more than two, or one
+    running along the edge) is cut, square.
     """
     flat = is_flat(shape, edge)
     if not flat and edge.isClosed():
         built = wedge(shape, edge, law, profile)
         name_from_edge(built.solid, shape, edge)
         return _resurface(shape, edge, built)
-    if not flat or profile is None:
-        walls = _end_walls(shape, edge)
-        # A straight edge with square ends cuts exactly: its wedge ends on
-        # the walls. Any other end leaves a sliver standing (convex) or a
-        # lump or a notch (concave), so it goes past the walls and is trimmed.
-        if walls is not None and (not flat or not all(
-                normal.dot(tangent) > 1.0 - 1e-9 for _, tangent, normal in walls)):
-            return _resurface_open(shape, edge, law, profile or _profile, walls)
+    ends = _end_walls(shape, edge)
+    # A straight edge with square ends cuts exactly: its wedge ends on the
+    # walls. Any other end leaves a sliver standing (convex) or a lump or a
+    # notch (concave), so it goes past the walls and is trimmed.
+    if ends is not None and (not flat or not all(end.square for end in ends)):
+        try:
+            return _resurface_open(shape, edge, law, profile or _profile, ends)
+        except Unreachable:
+            pass  # cut, square, as an end with no wall to reach is
     built = wedge(shape, edge, law, profile)
     name_from_edge(built.solid, shape, edge)
     result = shape.cut(built.solid) if built.convex else shape.fuse(built.solid)
-    return result.removeSplitter()
+    return result.copy().removeSplitter()  # on a copy: see _sew
 
 
 #: How near the faces beside the edge a blend face's edge must lie to be one
@@ -274,7 +277,7 @@ def _resurface(shape, edge, built):
     traces = _traces(shape, edge, blend)
     if len(traces) != 4:
         raise RuntimeError("the blend's tangent lines do not lie on the faces")
-    return _sew(shape, edge, traces, blend, caps=[], convex=built.convex)
+    return _sew(shape, edge, traces, blend, caps=[])
 
 
 def _traces(shape, edge, blend):
@@ -286,10 +289,16 @@ def _traces(shape, edge, blend):
             and beside.distToShape(Part.Vertex(_middle(e)))[0] < ON_PART]
 
 
-def _sew(shape, edge, traces, blend, caps, convex):
+def _sew(shape, edge, traces, blend, caps):
     """Split the part along ``traces`` and the caps' edges, drop the strips
-    between them and ``edge`` (and, convex, the end walls' pieces under the
-    caps), and sew ``blend`` (and, concave, the caps) into the gap."""
+    between them and ``edge``, and sew ``blend`` into the gap.
+
+    A cap is the blend's end on a wall. Where a face of the part lies under it
+    (a convex blend ending on a box's end, a concave one at a boss), that
+    piece of the face goes: the blend has taken it away, or covers it. Where
+    none does (a concave blend's end in the air, a convex one cut into a
+    boss), the cap is added: new wall, there.
+    """
     import Part
 
     tools = traces + [e for cap in caps for e in cap.Edges]
@@ -298,15 +307,21 @@ def _sew(shape, edge, traces, blend, caps, convex):
               if any(edge.distToShape(Part.Vertex(_middle(e)))[0] < 1e-7 for e in f.Edges)]
     if len(strips) != 2:
         raise RuntimeError("the blend runs off a face beside its edge")
-    corners = []
-    if convex and caps:
-        corners = [f for f in split.Faces if not any(f.isSame(s) for s in strips)
-                   and any(c.distToShape(Part.Vertex(_inside(f)))[0] < 1e-7 for c in caps)]
-        if len(corners) != len(caps):
-            raise RuntimeError("the blend does not end cleanly on its end walls")
+    walls = Part.Compound([f for f in shape.Faces
+                           if not any(f.isSame(g) for g in geometry.adjacent_faces(shape, edge))])
+    covered = [c for c in caps if walls.distToShape(Part.Vertex(_inside(c)))[0] < 1e-7]
+    added = [c for c in caps if not any(c.isSame(k) for k in covered)]
+    corners = [f for f in split.Faces if not any(f.isSame(s) for s in strips)
+               and any(c.distToShape(Part.Vertex(_inside(f)))[0] < 1e-7 for c in covered)]
+    # A cap may lie across two faces of one wall (a wall a fuse left in two):
+    # what goes must be the caps, all of them (to their curves' accuracy: a
+    # G2 cap's area and its piece's part by 1e-5 of 0.31 mm2, measured).
+    under, total = sum(f.Area for f in corners), sum(c.Area for c in covered)
+    if abs(under - total) > 1e-3 * total:
+        raise RuntimeError("the blend does not end cleanly on its end walls")
     gone = strips + corners
     shell = Part.Shell([f for f in split.Faces if not any(f.isSame(g) for g in gone)]
-                       + blend + ([] if convex else caps))
+                       + blend + added)
     shell.sewShape()
     if shell.ShapeType != "Shell" or not shell.isClosed():
         raise RuntimeError("the blend faces did not close the part")
@@ -314,7 +329,13 @@ def _sew(shape, edge, traces, blend, caps, convex):
     if solid.Volume < 0:
         solid.reverse()
     if caps:
-        solid = solid.removeSplitter()  # a concave cap and its end wall are one face
+        # An added cap and its wall are one face. Unified on a copy: merging
+        # them reshaped the part's own wall face in place, and the next blend
+        # of the part found a wall that was not there (measured).
+        solid = solid.copy().removeSplitter()
+    # The faces the split left alone are the part's own: widening their edges'
+    # tolerances in place would change the part blended (and the next blend
+    # of it, measured). A copy has its own.
     _cover_tolerances(solid)
     if not solid.isValid():
         # Where a G2 blend meets an end wall, BRepCheck has found the edge's
@@ -326,14 +347,20 @@ def _sew(shape, edge, traces, blend, caps, convex):
 
 def _inside(face):
     """A point inside ``face``: the middle of its mesh's largest triangle (its
-    mesh's middle vertex can fall on the boundary)."""
-    points, triangles = face.tessellate(0.05)
+    mesh's middle vertex can fall on the boundary), put back on its surface.
+
+    Meshed on a copy: a face keeps its mesh, and one left by an earlier
+    blend of the same part gave a different point (measured).
+    """
+    points, triangles = face.copy().tessellate(0.05)
 
     def area(t):
         return ((points[t[1]] - points[t[0]]).cross(points[t[2]] - points[t[0]])).Length
 
     t = max(triangles, key=area)
-    return (points[t[0]] + points[t[1]] + points[t[2]]) * (1.0 / 3.0)
+    middle = (points[t[0]] + points[t[1]] + points[t[2]]) * (1.0 / 3.0)
+    u, v = face.Surface.parameter(middle)
+    return face.Surface.value(u, v)
 
 
 #: How far past its ends an open edge's wedge is swept before it is trimmed at
@@ -346,62 +373,212 @@ REACH = (4.0, 2.0, 6.0)
 #: angle between its normal and the edge's tangent) for the sweep to reach it.
 FACING = 0.2
 
+#: How near a surface a point must be to lie on it (mm): a boolean's edges
+#: and faces keep to about 1e-7.
+ON_WALL = 1e-6
+
+
+class _Wall:
+    """One surface an open edge ends on: one face of the part, or several on
+    the same surface (a wall a fuse left in pieces)."""
+
+    def __init__(self, faces, point, tangent):
+        self.faces = faces
+        self.surface = faces[0].Surface
+        self.flat = self.surface.TypeId == "Part::GeomPlane"
+        self.point = point
+        u, v = self.surface.parameter(point)
+        normal = self.surface.normal(u, v)
+        #: +1 or -1: which way the surface's normal points past the end.
+        self.sign = 1.0 if normal.dot(tangent) > 0 else -1.0
+        self.normal = normal * self.sign
+        self.facing = self.normal.dot(tangent)
+
+    def past(self, p):
+        """How far ``p`` lies past the wall (negative: on the edge's side)."""
+        if self.flat:
+            return (p - self.point).dot(self.normal)
+        u, v = self.surface.parameter(p)
+        return (p - self.surface.value(u, v)).dot(self.surface.normal(u, v)) * self.sign
+
+    def gap(self, p):
+        u, v = self.surface.parameter(p)
+        return (p - self.surface.value(u, v)).Length
+
+    def holds(self, face):
+        """True for a face lying on this wall's surface."""
+        return all(self.gap(p) < ON_WALL
+                   for p in [_inside(face)] + [x.Point for x in face.Vertexes])
+
+    def crossing(self, p, out):
+        """Where the line through ``p`` along ``out`` crosses the wall,
+        within ``out``'s length either way (a wall leaning back over the edge
+        is crossed behind its end), or ``None``. The first crossing: the
+        line may come out of a boss narrower than the reach."""
+        steps = [-1.0 + k / 16.0 for k in range(33)]
+        side = [self.past(p + out * s) for s in steps]
+        if side[0] >= 0:
+            return None
+        k = next((k for k in range(1, len(steps)) if side[k] >= 0), None)
+        if k is None:
+            return None
+        low, high = steps[k - 1], steps[k]
+        for _ in range(30):
+            middle = 0.5 * (low + high)
+            low, high = (middle, high) if self.past(p + out * middle) < 0 else (low, middle)
+        return p + out * high
+
+    def beyond(self, size, crossing, tangent):
+        """A solid filling what lies past the wall, near the end: a slab on a
+        flat wall; on a curved one, the piece of its surface the wedge
+        crosses (at the points ``crossing``), pushed out along the edge's
+        tangent (a solid while the piece faces along it)."""
+        import Part
+
+        if self.flat:
+            return Part.Plane(self.point, self.normal).toShape(
+                -size, size, -size, size).extrude(self.normal * size)
+        u0, v0 = self.surface.parameter(self.point)
+        bounds = self.surface.bounds()
+        span = []
+        for k, periodic, period in ((0, self.surface.isUPeriodic(), bounds[1] - bounds[0]),
+                                    (1, self.surface.isVPeriodic(), bounds[3] - bounds[2])):
+            middle = (u0, v0)[k]
+            found = [self.surface.parameter(p)[k] for p in crossing]
+            if periodic:  # unwrapped about the end, which the wedge straddles
+                found = [middle + (f - middle + period / 2) % period - period / 2
+                         for f in found]
+            low, high = min(found + [middle]), max(found + [middle])
+            margin = 0.25 * (high - low) + 1e-9
+            low, high = low - margin, high + margin
+            if not periodic:
+                low, high = max(low, bounds[2 * k]), min(high, bounds[2 * k + 1])
+            span.append((low, high))
+        (ua, ub), (va, vb) = span
+        for i in range(5):
+            for j in range(5):
+                normal = self.surface.normal(ua + (ub - ua) * i / 4, va + (vb - va) * j / 4)
+                if normal.dot(tangent) * self.sign < FACING / 2:
+                    raise Unreachable("a curved end wall turns away within the blend's width")
+        return self.surface.toShape(ua, ub, va, vb).extrude(tangent * size)
+
+
+class Unreachable(Exception):
+    """An end wall the blend cannot be trimmed at: one it runs past (a hole
+    narrower than the blend, through its edge), or a curved one turning away
+    within its width."""
+
+
+class _End:
+    """Where an open edge ends: its last point, the edge's tangent there
+    (pointing out of the edge), and the one or two walls it meets.
+
+    Two walls meeting at the end bound the kept side together: where each
+    lies on the other's kept side (a point, seen from the edge), what is kept
+    is behind both; where not (a dent), behind either.
+    """
+
+    def __init__(self, point, tangent, walls):
+        self.point = point
+        self.tangent = tangent
+        self.walls = walls
+        self.both = len(walls) == 1 or all(
+            other.past(_inside(wall.faces[0])) < ON_WALL
+            for wall in walls for other in walls if other is not wall)
+        self.facing = min(w.facing for w in walls)
+
+    @property
+    def square(self):
+        """One flat wall, square to the edge: a straight wedge ends on it."""
+        return len(self.walls) == 1 and self.walls[0].flat and self.facing > 1.0 - 1e-9
+
+    def past(self, p):
+        far = [w.past(p) for w in self.walls]
+        return max(far) if self.both else min(far)
+
+    def holds(self, face):
+        return any(w.holds(face) for w in self.walls)
+
+    def beyond(self, size, section, out):
+        """The solids to cut away past this end: past its walls where the
+        wedge's end ``section``, carried along ``out``, crosses them. Every
+        point of it must cross one: a hole narrower than the blend, through
+        its edge, leaves some passing beside it (``Unreachable``)."""
+        crossings = [[w.crossing(p, out) for p in section] for w in self.walls]
+        if any(all(c[k] is None for c in crossings) for k in range(len(section))):
+            raise Unreachable("the blend runs past its end wall")
+        solids = [w.beyond(size, [c for c in found if c is not None], self.tangent)
+                  for w, found in zip(self.walls, crossings, strict=True)]
+        return solids if self.both else [solids[0].common(solids[1:])]
+
 
 def _end_walls(shape, edge):
-    """The one flat wall at each end of an open edge, as (wall, point, outward
-    tangent) pairs from its first vertex, or ``None`` when an end has more
-    walls, a curved one or one that runs nearly along the edge."""
+    """The two ends of an open edge, from its first vertex, as ``_End``\\ s;
+    ``None`` when an end has more than two walls, or one the sweep cannot
+    reach (running nearly along the edge)."""
+    if edge.isClosed():
+        return None
     first, last = _oriented(edge)
+    ends = [_end(shape, edge, u, outward) for u, outward in ((first, -1.0), (last, 1.0))]
+    return None if None in ends else ends
+
+
+def _end(shape, edge, u, outward):
     faces = geometry.adjacent_faces(shape, edge)
+    first, last = _oriented(edge)
+    point = edge.valueAt(u)
+    vertex = min(edge.Vertexes, key=lambda x: (x.Point - point).Length)
+    others = [f for f in shape.ancestorsOfType(vertex, type(faces[0]))
+              if not any(f.isSame(g) for g in faces)]
+    tangent = edge.tangentAt(u) * (outward if last > first else -outward)
+    tangent.normalize()
     walls = []
-    for u, outward in ((first, -1.0), (last, 1.0)):
-        point = edge.valueAt(u)
-        vertex = min(edge.Vertexes, key=lambda v, p=point: (v.Point - p).Length)
-        others = [f for f in shape.ancestorsOfType(vertex, type(faces[0]))
-                  if not any(f.isSame(g) for g in faces)]
-        if len(others) != 1 or others[0].Surface.TypeId != "Part::GeomPlane":
-            return None
-        tangent = edge.tangentAt(u) * (outward if last > first else -outward)
-        tangent.normalize()
-        normal = others[0].Surface.Axis
-        if normal.dot(tangent) < 0:
-            normal = -normal
-        if normal.dot(tangent) < FACING:
-            return None
-        walls.append((point, tangent, normal))
-    return walls
+    for face in others:
+        same = next((w for w in walls if w.holds(face)), None)
+        if same is not None:
+            same.faces.append(face)
+        else:
+            walls.append(_Wall([face], point, tangent))
+    if not 1 <= len(walls) <= 2 or min(w.facing for w in walls) < FACING:
+        return None
+    return _End(point, tangent, walls)
 
 
-def _resurface_open(shape, edge, law, profile, walls):
+def _resurface_open(shape, edge, law, profile, ends):
     """The part with an open edge's corner replaced, ending on its end walls.
 
     The wedge is swept along the edge and on along its tangent past each end,
-    trimmed at the end walls' planes (a cut across it, not along a face), and
-    its blend faces sewn in as a closed edge's are; what the trim leaves on
-    each wall's plane is a cap, taken out of the wall (convex) or added to it
-    (concave). So the blend ends where the wall is, as OCCT's does, not on
-    the plane square to the edge: on a wall leaning out, a cut stopping there
-    left a sliver standing (0.024 mm3 on a 1 mm round, 9 faces for OCCT's 7).
+    trimmed at the end walls (a cut across it, not along a face), and its
+    blend faces sewn in as a closed edge's are; what the trim leaves on a
+    wall is a cap (``_sew``). So the blend ends where the wall is, as OCCT's
+    does, not on the plane square to the edge: on a wall leaning out, a cut
+    stopping there left a sliver standing (0.024 mm3 on a 1 mm round, 9
+    faces for OCCT's 7); at a boss, a sliver or a lump.
     """
     from freecad.blend import validate
 
     last = None
     for reach in REACH:
         try:
-            trimmed, convex = _reaching_wedge(shape, edge, law, profile, walls, reach)
+            trimmed, convex, _ = _reaching_wedge(shape, edge, law, profile, ends, reach)
             name_from_edge(trimmed, shape, edge)
             blend = _blend_faces(trimmed, edge)
-            caps = [trimmed.getElement("Face%d" % i)
-                    for i, f in enumerate(trimmed.Faces, start=1)
-                    if any(_on_plane(f, point, normal) for point, _, normal in walls)]
-            if len(caps) != 2 or not blend:
-                raise RuntimeError("the trimmed blend has no clean ends")
-            result = _sew(shape, edge, _traces(shape, edge, blend), blend,
-                          caps=caps, convex=convex)
+            caps = []
+            for end in ends:
+                held = [trimmed.getElement("Face%d" % i)
+                        for i, f in enumerate(trimmed.Faces, start=1) if end.holds(f)]
+                if not held:
+                    raise RuntimeError("the trimmed blend has no clean ends")
+                caps += held
+            if not blend:
+                raise RuntimeError("the trimmed blend has no blend face")
+            result = _sew(shape, edge, _traces(shape, edge, blend), blend, caps=caps)
             verdict = validate.validate(result, shape)
             if verdict.ok:
                 return result
             last = "; ".join(verdict.reasons)
+        except Unreachable:
+            raise
         except RuntimeError as exc:
             last = str(exc)
         except Exception as exc:  # noqa: BLE001 - OCCT's own failures, retried
@@ -410,69 +587,92 @@ def _resurface_open(shape, edge, law, profile, walls):
     raise RuntimeError("the blend could not be ended on its end walls (%s)" % last)
 
 
-def _on_plane(face, point, normal):
-    if face.Surface.TypeId != "Part::GeomPlane":
-        return False
-    return (abs(abs(face.Surface.Axis.dot(normal)) - 1.0) < 1e-9
-            and abs((face.Surface.Position - point).dot(normal)) < 1e-7)
+def _reaching_wedge(shape, edge, law, profile, ends, reach, span=(0.0, 1.0)):
+    """The wedge over ``span`` of the edge, swept on past each end given in
+    ``ends`` (``None`` for one a corner patch takes: left square) by
+    ``reach``, and trimmed at that end's walls.
 
-
-def _reaching_wedge(shape, edge, law, profile, walls, reach):
-    """The wedge swept past both ends by ``reach``, trimmed at the walls."""
+    Returns the solid, whether it is convex, and its first and last
+    cross-sections on the edge (for a corner patch to start from).
+    """
     import Part
 
     faces = geometry.adjacent_faces(shape, edge)
     convex = _convexity(shape, edge, faces)
     first, last = _oriented(edge)
-    (a, ta, na), (b, tb, nb) = walls
-    la = reach * law.largest / na.dot(ta)
-    lb = reach * law.largest / nb.dot(tb)
-    start, end = a + ta * la, b + tb * lb
+    lo, hi = span
+
+    def station(t):
+        return edge.valueAt(first + (last - first) * t)
 
     def section(point, at, t):
         return profile(point, [_normal(face, at) for face in faces], law.at(t), convex,
                        law.section)
 
-    sections = [section(start, a, 0.0)]
-    for i in range(STATIONS + 1):
-        t = i / STATIONS
-        point = edge.valueAt(first + (last - first) * t)
-        sections.append(section(point, point, t))
-    sections.append(section(end, b, 1.0))
+    a, b = station(lo), station(hi)
+    head, tail = ends
+    start = a if head is None else a + head.tangent * (reach * law.largest / head.facing)
+    end = b if tail is None else b + tail.tangent * (reach * law.largest / tail.facing)
+    ts = [lo + (hi - lo) * i / STATIONS for i in range(STATIONS + 1)]
+    on_edge = [section(station(t), station(t), t) for t in ts]
+    sections = (([] if head is None else [section(start, a, lo)]) + on_edge
+                + ([] if tail is None else [section(end, b, hi)]))
     if edge.Curve.TypeId == "Part::GeomLine":
         spine = Part.Wire([Part.LineSegment(start, end).toShape()])  # one blend face
     else:
-        spine = Part.Wire([Part.LineSegment(start, a).toShape(), edge,
-                           Part.LineSegment(b, end).toShape()])
+        if span != (0.0, 1.0):
+            raise RuntimeError("a curved edge cannot stop short for a corner patch")
+        spine = Part.Wire(([] if head is None else [Part.LineSegment(start, a).toShape()])
+                          + [edge]
+                          + ([] if tail is None else [Part.LineSegment(b, end).toShape()]))
     plane = _plane_of(edge)
     # A line lies in many planes and findPlane names none: hold the binormal
     # on a face's normal, square to it and fixed along it.
     axis = plane.Axis if plane is not None else _normal(faces[0], point_at(edge, 0.5))
-    pipe = Part.BRepOffsetAPI.MakePipeShell(spine)
-    pipe.setBiNormalMode(axis)
-    pipe.setTolerance(SWEEP_TOLERANCE, SWEEP_TOLERANCE, 1e-3)
-    for wire in sections:
-        pipe.add(wire, False, False)
-    pipe.build()
-    pipe.makeSolid()
-    swept = pipe.shape()
+    if edge.Curve.TypeId == "Part::GeomLine" and _constant(law):
+        # Exact, and one ruled blend face: a corner patch can be filled
+        # against it, where against a swept one MakeFilling is an access
+        # violation (26.3, measured).
+        swept = Part.makeLoft([sections[0], sections[-1]], True, True)
+    else:
+        pipe = Part.BRepOffsetAPI.MakePipeShell(spine)
+        pipe.setBiNormalMode(axis)
+        pipe.setTolerance(SWEEP_TOLERANCE, SWEEP_TOLERANCE, 1e-3)
+        for wire in sections:
+            pipe.add(wire, False, False)
+        pipe.build()
+        pipe.makeSolid()
+        swept = pipe.shape()
+    reached = [e for e in ends if e is not None]
+    if not reached:
+        return swept, convex, (on_edge[0], on_edge[-1])
 
-    size = 10.0 * (la + lb + law.largest) + edge.Length
-    beyond = [Part.Plane(point, normal).toShape(-size, size, -size, size).extrude(normal * size)
-              for point, _, normal in walls]
+    # Where the wedge crosses a curved wall: its end section, carried on along
+    # the tangent as the sweep carries it.
+    beyond = []
+    width = max((x.Point - p).Length for wire, p in ((on_edge[0], a), (on_edge[-1], b))
+                for x in wire.Vertexes)
+    size = 10.0 * ((start - a).Length + (end - b).Length + law.largest + width) + edge.Length
+    for e, wire, tip in ((head, on_edge[0], start), (tail, on_edge[-1], end)):
+        if e is not None:
+            beyond += e.beyond(size, wire.discretize(24), tip - e.point)
     # One cut, then each wall in turn, then fuzzy: on some sweeps one way
     # leaves nothing, or leaves the sweep standing past a wall (measured).
-    for trim in (lambda: swept.cut(beyond), lambda: swept.cut(beyond[0]).cut(beyond[1]),
-                 lambda: swept.cut(beyond[1]).cut(beyond[0]),
-                 lambda: swept.cut(beyond, 1e-6), lambda: swept.cut(beyond, 1e-5)):
+    trims = [lambda: swept.cut(beyond)]
+    if len(beyond) == 2:
+        trims += [lambda: swept.cut(beyond[0]).cut(beyond[1]),
+                  lambda: swept.cut(beyond[1]).cut(beyond[0])]
+    trims += [lambda: swept.cut(beyond, 1e-6), lambda: swept.cut(beyond, 1e-5)]
+    near = 2.0 * (width + max((start - a).Length, (end - b).Length))
+    for trim in trims:
         try:
             trimmed = trim()
         except Part.OCCError:
             continue
         if len(trimmed.Solids) == 1 and all(
-                (v.Point - point).dot(normal) < 1e-6
-                for v in trimmed.Vertexes for point, _, normal in walls):
-            return trimmed.Solids[0], convex
+                e.past(x.Point) < ON_WALL for x in trimmed.Vertexes for e in reached
+                if (x.Point - e.point).Length < near):
+            return trimmed.Solids[0], convex, (on_edge[0], on_edge[-1])
     raise RuntimeError("the blend could not be trimmed at its end walls")
 
 
@@ -521,6 +721,22 @@ def wedge(shape, edge, law, profile=None, span=(0.0, 1.0)):
     faces = geometry.adjacent_faces(shape, edge)
     if not is_flat(shape, edge):
         return _swept(shape, edge, faces, law, profile, span)
+    reaching = _reaching_ends(shape, edge, span)
+    if reaching is not None:
+        # An end left to its wall, not to a corner patch, and not square: the
+        # wedge goes past it and is trimmed there, as a lone edge's does.
+        last = None
+        for reach in REACH:
+            try:
+                solid, convex, ends = _reaching_wedge(shape, edge, law, profile, reaching,
+                                                      reach, span)
+                return Wedge(solid, convex, ends, span)
+            except Unreachable:
+                break
+            except RuntimeError as exc:
+                last = exc
+        if last is not None:
+            raise last
     start, end = edge.Vertexes[0].Point, edge.Vertexes[-1].Point
     middle = (start + end) * 0.5
     normals = [_normal(face, middle) for face in faces]
@@ -543,6 +759,24 @@ def wedge(shape, edge, law, profile=None, span=(0.0, 1.0)):
     if not solid.isValid() or solid.Volume <= 0:
         raise RuntimeError("the blend's wedge did not form a solid")
     return Wedge(solid, convex, (profiles[0], profiles[-1]), span)
+
+
+def _constant(law):
+    return all(abs(r - law.points[0][1]) < 1e-12 for _, r in law.points)
+
+
+def _reaching_ends(shape, edge, span):
+    """The ends of ``span`` a straight wedge must reach past to meet its
+    walls (``None`` for an end a corner patch takes, or a square one), or
+    ``None`` when no end needs it."""
+    ends = []
+    for k, (t, at) in enumerate(((span[0], 0.0), (span[1], 1.0))):
+        end = None
+        if t == at and not edge.isClosed():
+            first, last = _oriented(edge)
+            end = _end(shape, edge, first if k == 0 else last, -1.0 if k == 0 else 1.0)
+        ends.append(None if end is None or end.square else end)
+    return ends if any(ends) else None
 
 
 def _convexity(shape, edge, faces):
