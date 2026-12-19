@@ -72,6 +72,9 @@ NO_NATIVE = {
                  "(Part Defeaturing is a one-off command, not a parametric object). "
                  "Model the hole as its own Part Cut (or the boss as its own Part "
                  "Fuse) and the fillet can go before it",
+    "rejoined": "stock FreeCAD has no feature that suppresses a hole (Part "
+                "Defeaturing is a one-off command, not a parametric object). Model "
+                "the hole as its own Part Cut and the fillet can go before it",
     "bridge_r2": "the blend is built from cross-sections against extended faces, "
                  "which no stock fillet does",
     "bridge_r3": "stock fillets have no cliff edge option",
@@ -91,7 +94,7 @@ def expand(blend):
     if getattr(blend, "Accept", ""):
         return None, ("the blend uses a bridge you accepted (%s), which stock FreeCAD "
                       "cannot build" % blend.Accept)
-    if blend.Strategy == "bridge_r1":
+    if blend.Strategy in ("bridge_r1", "rejoined"):
         done = _fillet_before_feature(blend)
         if done is not None:
             return done, None

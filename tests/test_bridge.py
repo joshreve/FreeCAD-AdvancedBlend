@@ -353,3 +353,111 @@ def test_r3_ends_on_a_wall_whose_ends_lean(lean):
         end = 3 + lean * (x - 14) / 2
         assert not result.isInside(v(x, end - 0.3, 3.2), 1e-7, True)
         assert result.isInside(v(x, end + 0.3, 3.2), 1e-7, True)
+
+
+def _through(kind):
+    """A part with a hole through an edge, the edge's pieces, and the hole."""
+    import Part
+
+    import FreeCAD
+
+    v = FreeCAD.Vector
+    if kind == "foot":
+        part = Part.makeBox(30, 30, 3).fuse(Part.makeBox(30, 5, 15, v(0, 10, 3))).removeSplitter()
+        holes, y, z = [Part.makeCylinder(1, 20, v(15, 10, -1))], 10, 3
+    else:
+        part, y, z = Part.makeBox(20, 20, 20), 0, 20
+        holes = {"through": [Part.makeCylinder(1, 20, v(10, 0, 0))],
+                 "blind": [Part.makeCylinder(1, 6, v(10, 0, 14))],
+                 "slot": [Part.makeBox(2, 3, 5, v(9, -1, 15))],
+                 "two": [Part.makeCylinder(1, 20, v(6, 0, 0)),
+                         Part.makeCylinder(0.8, 20, v(14, 0, 0))]}[kind]
+
+    def along(shape):
+        return [e for e in shape.Edges if abs(e.BoundBox.YMin - y) < 1e-6
+                and abs(e.BoundBox.YMax - y) < 1e-6 and abs(e.BoundBox.ZMin - z) < 1e-6
+                and abs(e.BoundBox.ZMax - z) < 1e-6]
+
+    shape = part
+    for hole in holes:
+        shape = shape.cut(hole)
+    return part, holes, shape, along
+
+
+@pytest.mark.parametrize("kind", ["through", "blind", "slot", "two", "foot"])
+def test_an_edge_a_hole_splits_is_blended_whole_and_the_hole_cut_again(kind):
+    """As if the round came before the hole: OCCT's round of the whole edge,
+    then the hole. Each piece on its own would end square at a hole
+    narrower than the blend; at a wall's foot the hole goes on through the
+    fillet."""
+    from freecad.blend import strategies
+
+    part, holes, shape, along = _through(kind)
+    pieces = along(shape)
+    assert len(pieces) == len(holes) + 1
+    areas = [f.Area for f in shape.Faces]
+    result, attempts = strategies.solve(shape, [(p, 1.5) for p in pieces])
+    assert result is not None and attempts[-1].name == "rejoined"
+    stock = part.makeFillet(1.5, along(part))
+    for hole in holes:
+        stock = stock.cut(hole)
+    assert result.isValid()
+    assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
+    assert len(result.Faces) == len(stock.Faces)
+    assert [f.Area for f in shape.Faces] == areas
+
+
+def test_a_law_runs_over_the_whole_edge_a_hole_splits():
+    from freecad.blend import strategies
+    from freecad.blend.geometry import Law
+
+    _part, _holes, shape, along = _through("through")
+    law = Law([(0, 1.2), (0.5, 1.8), (1, 1.2)])
+    result, attempts = strategies.solve(shape, [(p, law) for p in along(shape)])
+    assert result is not None and attempts[-1].name == "rejoined"
+    assert result.isValid() and len(result.Faces) == 9
+    # At a quarter of the whole edge the law gives 1.5; each piece on its own
+    # would have had nearly its widest, 1.8, there. On the corner's bisector
+    # a round's surface is r * (1 - 1/sqrt 2) in: 0.439 for 1.5, 0.527 for 1.8.
+    import FreeCAD
+    assert result.isInside(FreeCAD.Vector(5, 0.48, 19.52), 1e-7, True)
+    assert not result.isInside(FreeCAD.Vector(5, 0.40, 19.60), 1e-7, True)
+
+
+def test_only_one_piece_or_a_boss_is_left_to_the_ordinary_ways():
+    import Part
+
+    import FreeCAD
+    from freecad.blend import bridge
+
+    _part, _holes, shape, along = _through("through")
+    assert bridge.rejoined(shape, [(along(shape)[0], 1.5)]) is None
+    boss = Part.makeBox(20, 20, 20).fuse(Part.makeCylinder(1, 3, FreeCAD.Vector(10, 0, 20)))
+    pieces = [e for e in boss.Edges if abs(e.BoundBox.YMax) < 1e-6
+              and abs(e.BoundBox.ZMin - 20) < 1e-6 and abs(e.BoundBox.ZMax - 20) < 1e-6]
+    assert bridge.rejoined(boss, [(p, 1.5) for p in pieces]) is None
+
+
+def test_expand_puts_the_fillet_before_a_hole_through_the_edge(doc):
+    import FreeCAD
+    from freecad.blend import advanced, feature
+
+    box = doc.addObject("Part::Box", "Box")
+    box.Length = box.Width = box.Height = 20
+    hole = doc.addObject("Part::Cylinder", "Hole")
+    hole.Radius, hole.Height = 1, 20
+    hole.Placement.Base = FreeCAD.Vector(10, 0, 0)
+    cut = doc.addObject("Part::Cut", "Cut")
+    cut.Base, cut.Tool = box, hole
+    doc.recompute()
+    pieces = [e for e in cut.Shape.Edges if abs(e.BoundBox.YMax) < 1e-6
+              and abs(e.BoundBox.ZMin - 20) < 1e-6 and abs(e.BoundBox.ZMax - 20) < 1e-6]
+    assert len(pieces) == 2
+    blend = advanced.create(doc, cut, [(e, 1.5) for e in pieces])
+    assert blend.Strategy == "rejoined" and blend.BridgeNote.startswith("R1")
+    volume = blend.Shape.Volume
+
+    result, why = feature.expand(blend)
+    assert why is None and result is cut
+    assert cut.Base.TypeId == "Part::Fillet" and len(cut.Base.Edges) == 1
+    assert cut.Shape.Volume == pytest.approx(volume, abs=1e-3)

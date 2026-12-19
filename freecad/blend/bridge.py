@@ -20,7 +20,9 @@ R5      fit the radius to the room there is, along the edge    approximate
 The exact ones are strategies like any other (``bridge_r1`` ... ``bridge_r3``),
 tried after the ordinary ones, so they get the same validation, crash
 isolation and "try last time's strategy first". Each also checks that nothing
-changed outside the blend's zone before it returns.
+changed outside the blend's zone before it returns. R1 also rejoins an edge a
+hole splits (``rejoined``), tried before the plain ways: they succeed there,
+but end each piece square at the hole.
 
 The approximate ones change what was asked, so they are never built without
 the person's say: ``suggest`` returns them, validated, for the panel to offer.
@@ -101,6 +103,93 @@ def _suppress(shape, faces):
     return suppressed, suppressed.cut(shape), shape.cut(suppressed)
 
 
+def _mouths(added, shape):
+    """The hole's walls and its mouths: ``added``'s faces on ``shape``, and
+    the rest, which close it where it opened."""
+    walls, mouths = [], []
+    for face in added.Faces:
+        point = surface._inside(face)
+        (walls if shape.distToShape(_vertex(point))[0] < 1e-7 else mouths).append(face)
+    return walls, mouths
+
+
+def _vertex(point):
+    import Part
+    return Part.Vertex(point)
+
+
+def _along(walls, direction, tolerance=1e-7):
+    """Do the walls run straight along ``direction``: cylinders about it,
+    planes along it (or across it, a floor)?"""
+    for face in walls:
+        kind = face.Surface.TypeId
+        if kind == "Part::GeomCylinder":
+            if face.Surface.Axis.cross(direction).Length > tolerance:
+                return False
+        elif kind == "Part::GeomPlane":
+            normal = face.Surface.Axis
+            across = abs(normal.dot(direction)) <= tolerance
+            if not across and normal.cross(direction).Length > tolerance:
+                return False
+        else:
+            return False
+    return True
+
+
+def _hole_prism(added, shape, length):
+    """The hole carried on out of each mouth along its walls, or ``None``.
+
+    What a hole cut after the blend also takes: the blend's new material
+    across its mouth (a concave blend's fillet over a hole by a wall's foot).
+    """
+    walls, mouths = _mouths(added, shape)
+    directions = [f.Surface.Axis for f in walls if f.Surface.TypeId == "Part::GeomCylinder"]
+    if not directions:
+        normals = [f.Surface.Axis for f in walls if f.Surface.TypeId == "Part::GeomPlane"]
+        directions = [m.Surface.Axis for m in mouths if m.Surface.TypeId == "Part::GeomPlane"]
+        directions += [a.cross(b) for i, a in enumerate(normals) for b in normals[i + 1:]
+                       if a.cross(b).Length > 1e-6]
+    pieces = []
+    for direction in directions:
+        direction = direction.normalize() if direction.Length > 1e-12 else direction
+        if direction.Length < 0.5 or not _along(walls, direction):
+            continue
+        for mouth in mouths:
+            point = surface._inside(mouth)
+            outward = surface._normal(mouth, point).dot(direction)
+            if abs(outward) > 1e-6:
+                pieces.append(mouth.extrude(direction * (length if outward > 0 else -length)))
+    if not pieces:
+        return None
+    return pieces[0].fuse(pieces[1:]) if len(pieces) > 1 else pieces[0]
+
+
+def _restore(result, suppressed, shape, added, removed):
+    """Put the suppressed feature back on ``result``: as if modelled after it.
+
+    The hole is cut again, and carried on past its mouths through whatever
+    the blend added there; the boss is fused back on.
+    """
+    if added.Volume > 1e-9:
+        tool = added
+        extra = result.cut(suppressed)
+        if extra.Volume > 1e-9:
+            reach = extra.BoundBox.DiagonalLength + added.BoundBox.DiagonalLength
+            prism = _hole_prism(added, shape, reach)
+            if prism is None:
+                raise RuntimeError("the hole cannot be carried on through the blend")
+            # Only where the part was not: there the result's material is
+            # all the blend's. One tool, refined: cutting the hole and then
+            # the blend's share leaves bad curves on the hole's wall.
+            outside = prism.cut(suppressed)
+            if outside.Volume > 1e-9:
+                tool = added.fuse(outside).removeSplitter()
+        result = result.cut(tool)
+    if removed.Volume > 1e-9:
+        result = result.fuse(removed)
+    return result.copy().removeSplitter()
+
+
 def _located(shape, specs, extended=True):
     found, lost = [], []
     for spec in specs:
@@ -137,12 +226,7 @@ def suppressed_blend(shape, specs, found=None):
     moved, lost = _located(suppressed, specs)
     if not moved:
         raise RuntimeError("no requested edge is left once the feature is suppressed")
-    result = _inner_solve(suppressed, moved)
-    if added.Volume > 1e-9:
-        result = result.cut(added)
-    if removed.Volume > 1e-9:
-        result = result.fuse(removed)
-    result = result.removeSplitter()
+    result = _restore(_inner_solve(suppressed, moved), suppressed, shape, added, removed)
     still = []
     if lost:
         again, missing = _located(result, lost)
@@ -176,6 +260,152 @@ def bridge_r1(shape, specs):
 bridge_r1.bridge = True
 bridge_r1.recipe = "R1"
 bridge_r1.label = "suppressed the feature in the way, blended, and restored it"
+
+
+# --- R1 through the edge: one edge, split by a hole ----------------------------
+
+def _on_one_curve(a, b, tolerance=1e-6):
+    """Does ``b`` lie on ``a``'s curve, taken on past ``a``'s ends?"""
+    curve = a.Curve
+    if b.Curve.TypeId != curve.TypeId:
+        return False
+    try:
+        return all(curve.value(curve.parameter(p)).distanceToPoint(p) < tolerance
+                   for p in geometry._samples(b, 5))
+    except Exception:
+        return False
+
+
+def _runs(specs):
+    """Index lists of two or more open edges on one curve with the same radii."""
+    groups = []
+    for i, spec in enumerate(specs):
+        if spec[0].isClosed():
+            continue
+        for group in groups:
+            first = specs[group[0]]
+            if tuple(first[1:]) == tuple(spec[1:]) and _on_one_curve(first[0], spec[0]):
+                group.append(i)
+                break
+        else:
+            groups.append([i])
+    return [g for g in groups if len(g) > 1]
+
+
+def _gap_vertices(pieces):
+    """The facing vertex pairs between pieces in order along their curve."""
+    curve = pieces[0].Curve
+
+    def at(point):
+        return curve.parameter(point)
+
+    ordered = sorted(pieces, key=lambda e: at(e.valueAt((e.FirstParameter + e.LastParameter) / 2)))
+    gaps = []
+    for a, b in zip(ordered, ordered[1:], strict=False):
+        va = max(a.Vertexes, key=lambda x: at(x.Point))
+        vb = min(b.Vertexes, key=lambda x: at(x.Point))
+        if va.Point.distanceToPoint(vb.Point) > 1e-7:
+            gaps.append((va, vb))
+    return gaps
+
+
+def _sinks(shape, edge, face, other):
+    """Does the part go on down into a depression across ``edge``: the two
+    faces meet concave, or smoothly?"""
+    middle = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)
+    normals = [surface._normal(face, middle), surface._normal(other, middle)]
+    if normals[0].getAngle(normals[1]) < 1e-3:
+        return True
+    return not surface._is_convex(shape, middle, normals)
+
+
+def _hole_between(shape, pieces, gap):
+    """The faces of the hole between two pieces of one edge, or ``None``.
+
+    From the walls at the gap's two vertices, across every edge where the
+    part goes on down (concave or smooth), stopping at convex rims: a hole or
+    pocket. If that reaches the edge's own faces it is not a hole in them.
+    """
+    import Part
+
+    hosts = [f for p in pieces for f in geometry.adjacent_faces(shape, p)]
+    found = []
+    for vertex in gap:
+        for face in shape.ancestorsOfType(vertex, Part.Face):
+            if not diagnosis._contains(hosts, face) and not diagnosis._contains(found, face):
+                found.append(face)
+    frontier = list(found)
+    while frontier:
+        face = frontier.pop()
+        for edge in face.Edges:
+            others = [f for f in geometry.adjacent_faces(shape, edge) if not f.isSame(face)]
+            if len(others) != 1 or diagnosis._contains(found, others[0]):
+                continue
+            if not _sinks(shape, edge, face, others[0]):
+                continue
+            if diagnosis._contains(hosts, others[0]):
+                return None
+            found.append(others[0])
+            frontier.append(others[0])
+    return found or None
+
+
+def rejoined(shape, specs):
+    """An edge a hole splits, blended whole and the hole cut again (R1).
+
+    Each piece on its own ends at the hole's wall, and a hole narrower than
+    the blend leaves the wall nothing to end on: square ends, and a ridge
+    between the pieces. Blended as if before the hole, as R1 does for a hole
+    in the way, the blend runs straight through and the hole cuts it. Only
+    when every piece of the edge is asked for with the same radius or law;
+    a law then runs over the whole edge, as it did before the hole.
+    """
+    runs = _runs(specs)
+    if not runs:
+        return None
+    faces, joined = [], []
+    for run in runs:
+        pieces = [specs[i][0] for i in run]
+        holes = []
+        for gap in _gap_vertices(pieces):
+            hole = _hole_between(shape, pieces, gap)
+            if hole is None:
+                holes = []
+                break
+            holes += [f for f in hole if not diagnosis._contains(holes, f)]
+        if holes:
+            faces += [f for f in holes if not diagnosis._contains(faces, f)]
+            joined.append(run)
+    if not faces:
+        return None
+    suppressed, added, removed = _suppress(shape, faces)
+    if added.Volume < 1e-9 or removed.Volume > 1e-9:
+        return None  # not only holes: a boss on the edge is #22's end walls
+    whole, done = [], set()
+    for run in joined:
+        found = geometry.locate(suppressed, specs[run[0]][0], extended=True)
+        if len(found) != 1:
+            return None
+        left = geometry.locate(shape, found[0])
+        if len(left) != len(run) or not all(
+                any(e.isSame(specs[i][0]) for i in run) for e in left):
+            return None  # some of the edge was not asked for
+        whole.append((found[0],) + tuple(specs[run[0]][1:]))
+        done.update(run)
+    moved, lost = _located(suppressed, [s for i, s in enumerate(specs) if i not in done])
+    result = _restore(_inner_solve(suppressed, whole + moved), suppressed, shape, added, removed)
+    if lost:
+        again, missing = _located(result, lost)
+        if missing or not again:
+            raise RuntimeError("a blend on the hole itself could not be rebuilt")
+        result = _inner_solve(result, again)
+    return _guard(result, shape, specs)
+
+
+rejoined.bridge = True
+rejoined.recipe = "R1"
+rejoined.label = "blended the edge whole through the hole that splits it, and cut the hole again"
+rejoined.builds_laws = True
 
 
 # --- R2: blend against the extended faces --------------------------------------

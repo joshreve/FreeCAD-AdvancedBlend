@@ -246,6 +246,26 @@ def _block_into_boss():
     return Part.makeBox(30, 20, 8).fuse(Part.makeCylinder(4, 12, _v(30, 3, 0))).removeSplitter()
 
 
+def _hole_through_edge():
+    """A 20 mm block with a 2 mm hole down through its front top edge."""
+    import Part
+    return Part.makeBox(20, 20, 20).cut(Part.makeCylinder(1, 20, _v(10, 0, 0)))
+
+
+def _hole_through_foot():
+    """A wall on a plate with a 2 mm hole down through the wall's foot."""
+    import Part
+    part = Part.makeBox(30, 30, 3).fuse(Part.makeBox(30, 5, 15, _v(0, 10, 3))).removeSplitter()
+    return part.cut(Part.makeCylinder(1, 20, _v(15, 10, -1)))
+
+
+def _along(y, z):
+    def select(shape):
+        return [e for e in _flat_at(z)(shape)
+                if abs(e.BoundBox.YMin - y) < 1e-6 and abs(e.BoundBox.YMax - y) < 1e-6]
+    return select
+
+
 def _rounded_slab():
     import Part
     box = Part.makeBox(20, 20, 5)
@@ -683,6 +703,16 @@ CASES = [
     Case("hole-near-corner", lambda: _hole_near_corner(), TWO_TOP_EDGES_AT_ORIGIN, 3.0,
          "A hole 1.5 mm in from a corner; both corner top edges at 3.",
          overflow="D4", accepts=("R1", "R2", "R5")),
+    Case("hole-through-edge", _hole_through_edge, _along(0, 20), 1.5,
+         "A 2 mm hole through the front top edge, both pieces at 1.5: one edge.",
+         overflow="D4", accepts=("R1",)),
+    Case("hole-through-wall-foot", _hole_through_foot, _along(10, 3), 1.5,
+         "A 2 mm hole through a wall's foot, both pieces at 1.5: the hole cuts the fillet.",
+         overflow="D4", accepts=("R1",)),
+    Case("law-through-a-hole", _hole_through_edge, _along(0, 20),
+         _law([(0, 1.2), (0.5, 1.8), (1, 1.2)]),
+         "A law along an edge a 2 mm hole splits: over the whole edge.",
+         overflow="D4", accepts=("R1",)),
     Case("step-0.2", _step(0.2), TOP_EDGES, 1.0,
          "A 0.2 mm step in the top face, every top edge at 1.",
          overflow="D5", accepts=("R1", "R5")),

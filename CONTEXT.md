@@ -375,10 +375,25 @@ its length is not). Measured, 26.3:
   walls the same way (a ruled loft past the end: `MakeFilling` against a
   swept blend face is an access violation); a bridge's cliff profile too
   (square, it left a lump at one leaning end and a notch at the other, of
-  equal volume). Still square: a hole narrower than the blend through its
-  edge (no wall the whole section crosses: `Unreachable`), an end with three
-  walls or one along the edge. Refused: a G2 concave foot of a spline into a
+  equal volume). Still square: an end with three walls or one along the
+  edge. Refused: a G2 concave foot of a spline into a
   boss (BOP loses the wedge's piece at one end, cut or split).
+- **A hole through the edge (2026-12-18, #25).** A hole narrower than the
+  blend splits its edge and leaves each piece no wall to end on (no wall
+  the whole section crosses: `Unreachable`, so square, a ridge between the
+  pieces). When every piece of one curve is asked for with the same radius
+  or law and what lies between them is a hole (`bridge.rejoined`: from the
+  walls at each gap, across concave or smooth edges to convex rims), the
+  hole is suppressed, the edge blended whole, the hole cut again: R1, first
+  in the order, since the plain ways succeed square. A law then runs over
+  the whole edge, as before the hole. Restoring a hole (here and in R1)
+  now carries it on past its mouths along its walls (a cylinder's axis, or
+  the direction flat walls share) through what the blend added there: at a
+  wall's foot the fillet bridged the hole. One tool, the hole and that
+  prism fused and refined; cutting twice left curves off the hole's wall.
+  Against OCCT's round of the whole edge then the hole: through, blind,
+  slot, two holes, a wall's foot: **volume to 3e-4, its face count**. A boss
+  on the edge is left to the end walls; one piece asked for alone, too.
 - **Blending changed the part (a bug, found 2026-12-18).** `removeSplitter`
   on a result reshaped faces it shared with the input in place (a round
   end's cylinder grew from 316 to 718 mm2), and the next blend of the same

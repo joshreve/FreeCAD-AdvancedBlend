@@ -198,8 +198,9 @@ PLAIN = (
 )
 
 #: Then the bridges, which build intermediate geometry so a blend that does
-#: not fit as asked can be built exactly (see ``bridge``).
-ORDER = PLAIN + bridge.EXACT
+#: not fit as asked can be built exactly (see ``bridge``). An edge a hole
+#: splits is rejoined first: the plain ways would each end square at the hole.
+ORDER = (bridge.rejoined,) + PLAIN + bridge.EXACT
 
 
 #: The error of an attempt during which OCCT faulted (see ``geometry.FAULT``).
