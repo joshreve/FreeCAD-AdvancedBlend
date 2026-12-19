@@ -381,9 +381,11 @@ its length is not). Measured, 26.3:
   walls is trimmed when they make a point (each on every other's kept
   side): behind all of them. Square, a point left a sliver (13 faces for
   OCCT's 12), and at a foot standing on a plate a lump through the wall
-  leaning back over it (0.096 mm3). A dent of three stays square: judged
-  by whole faces its walls were read wrong (material left past all three),
-  and square is OCCT's part there. A wall along the edge is where the edge
+  leaning back over it (0.096 mm3). A dent of three (none on another's
+  kept side) is trimmed only on a concave edge: the blend runs on into it
+  until it meets all three (past all is what goes), where square left a
+  flat face standing in its mouth (18 faces for 17) and OCCT fails. On a
+  convex edge the trim failed BOP's check, and square is OCCT's part. A wall along the edge is where the edge
   runs on, without a corner, into another (a rounded upright, a round end):
   there is nothing to end on, and OCCT's fillet takes the whole tangent
   chain. The solver does too now (`surface.runs_on`, before pre-flight, so

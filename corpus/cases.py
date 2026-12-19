@@ -283,19 +283,28 @@ def _rounded_upright():
                                 and e.BoundBox.YMax < 1e-6])
 
 
-def _three_walled_point():
-    """A block whose x=20 end comes to a three-faced point at its top front corner."""
+def _three_walled_point(x=22):
+    """A block whose x=20 end comes to a three-faced point at its top front
+    corner (``x`` below 20: a three-faced dent)."""
     import Part
     a, b, c, d = _v(0, 0, 0), _v(20, 0, 0), _v(20, 10, 0), _v(0, 10, 0)
     up = _v(0, 0, 8)
     A, B, C, D = a + up, b + up, c + up, d + up
-    Q, P = _v(22, 1, 4), _v(22, 5, 6)
+    Q, P = _v(x, 1, 4), _v(x, 5, 6)
     polygons = [[a, d, c, b], [A, B, C, D], [a, b, B, A], [c, d, D, C], [d, a, A, D],
                 [b, B, Q], [B, P, Q], [B, C, P], [C, c, P], [P, c, Q], [Q, c, b]]
     shape = Part.Solid(Part.Shell([Part.Face(Part.makePolygon(x + [x[0]])) for x in polygons]))
     if shape.Volume < 0:
         shape.reverse()
     return shape
+
+
+def _three_walled_dent_foot():
+    """The three-faced dent turned over and stood on a plate: its front foot
+    edge ends in the dent, concave."""
+    import Part
+    shape = _three_walled_point(18).mirror(_v(0, 0, 4), _v(0, 0, 1))
+    return shape.fuse(Part.makeBox(50, 40, 3, _v(-15, -20, -3))).removeSplitter()
 
 
 def _along(y, z):
@@ -730,6 +739,10 @@ CASES = [
     Case("g2-on-a-three-walled-point", _three_walled_point,
          lambda s: [e for e in _along(0, 8)(s) if e.Length > 15], _law([(0, 1.0)], "g2"),
          "A G2 section ending where three walls meet, at a point: trimmed at all three."),
+    Case("law-into-a-three-walled-dent", _three_walled_dent_foot,
+         lambda s: [e for e in _along(0, 0)(s) if 15 < e.Length < 21],
+         _law([(0, 0.7), (1, 1.2)]),
+         "A law at a foot ending in a dent of three walls: runs on into it to meet all three."),
     Case("g2-boss-root", lambda: _boss(), CIRCLES_AT(5), _law([(0, 1.5)], "g2"),
          "A curvature-continuous section at the foot of a boss: concave, swept."),
     Case("law-at-a-corner", _box(), CORNER_EDGES, _law([(0, 1), (1, 2)]),

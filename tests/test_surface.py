@@ -509,8 +509,8 @@ def _three(case):
 @pytest.mark.parametrize("case", ["point", "lopsided", "dent"])
 def test_an_edge_ends_on_three_walls_as_occt_does(case):
     """At a point the blend is trimmed at all three walls (square, it left a
-    sliver: 13 faces for OCCT's 12). A dent of three stays square, which is
-    OCCT's part: judged by whole faces, its walls were read wrong."""
+    sliver: 13 faces for OCCT's 12). A dent of three on a convex edge stays
+    square, which is OCCT's part: the trim failed BOP's check."""
     from freecad.blend import surface, validate
     from freecad.blend.geometry import Law
 
@@ -524,7 +524,7 @@ def test_an_edge_ends_on_three_walls_as_occt_does(case):
     assert len(result.Faces) == len(stock.Faces)
 
 
-@pytest.mark.parametrize("case", ["point", "point-foot"])
+@pytest.mark.parametrize("case", ["point", "point-foot", "dent-foot"])
 @pytest.mark.parametrize("law, section", [
     ([(0, 1.0)], "circular"), ([(0, 0.7), (1, 1.2)], "circular"), ([(0, 1.0)], "g2")])
 def test_a_blend_ending_on_three_walls_stays_behind_them(case, law, section):
@@ -543,6 +543,23 @@ def test_a_blend_ending_on_three_walls_stays_behind_them(case, law, section):
     near = [x.Point for x in changed.Vertexes if (x.Point - end.point).Length < 5]
     assert near and max(end.past(p) for p in near) < 1e-6
     assert [f.Area for f in shape.Faces] == before
+
+
+@pytest.mark.parametrize("law, section", [
+    ([(0, 1.0)], "circular"), ([(0, 0.7), (1, 1.2)], "circular"), ([(0, 1.0)], "g2")])
+def test_a_concave_blend_runs_on_into_a_dent_of_three_walls(law, section):
+    """At a foot whose end is a dent of three walls (OCCT fails there) the
+    blend runs on into the dent until it meets all three. Square, it left a
+    flat face standing in the dent's mouth: 18 faces for 17."""
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    shape, edge = _three("dent-foot")
+    ends = surface._end_walls(shape, edge)
+    assert ends is not None and len(ends[1].walls) == 3 and not ends[1].both
+    result = surface.surface_built(shape, [(edge, Law(law, section))])
+    assert validate.validate(result, shape).ok
+    assert len(result.Faces) == 17
 
 
 def _upright(case):

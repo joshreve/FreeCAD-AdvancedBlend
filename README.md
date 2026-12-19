@@ -65,7 +65,7 @@ change against a baseline rather than a claim:
 python -I corpus/run.py
 ```
 
-92 cases, including upstream reports' own models and 32 requests that do
+93 cases, including upstream reports' own models and 32 requests that do
 not fit as asked. Each is run twice, as a
 stock `Part::Fillet` and through this tool, each in its own process, and both
 are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
@@ -77,7 +77,7 @@ are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
 | stock crashes in the kernel (#1822; #1808 too on 1.1.1) | 1 (2 on 1.1.1) |
 | ... crashes here | 0 |
 | cases stock builds correctly that this refuses | 0 |
-| radius laws and G2 sections built (stock cannot express them) | 15 of 17 |
+| radius laws and G2 sections built (stock cannot express them) | 16 of 18 |
 | requests that do not fit: built exactly (a bridge, or swept) | 11 of 32 |
 | ... offered a validated alternative instead | 19 of 32 |
 | invalid results returned, or suggested | 0 |

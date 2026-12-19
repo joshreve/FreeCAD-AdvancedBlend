@@ -334,8 +334,8 @@ def blend_edge(shape, edge, law, profile=None):
     open, swept on past its ends and trimmed at its end walls
     (``_resurface_open``). A straight edge whose walls lean or curve goes the
     same way. An end with no wall the sweep can reach (a dent of three or
-    more, or a wall along the edge with no edge to run on into) is cut,
-    square. An edge running on into another without a corner takes the run
+    more on a convex edge, or a wall along the edge with no edge to run on
+    into) is cut, square. An edge running on into another without a corner takes the run
     with it, as OCCT's fillet does (``runs_on``, from the solver).
     """
     flat = is_flat(shape, edge)
@@ -578,20 +578,21 @@ class _End:
 
     Walls meeting at the end bound the kept side together: where each lies
     on every other's kept side (a point, seen from the edge), what is kept
-    is behind all; where neither of two does (a dent), behind either. Three
-    or more walls are taken only as a point: judged by whole faces, a dent
-    of three was read wrong and left material past all three (measured),
-    where a square end is OCCT's part (``taken``).
+    is behind all; where none does (a dent), behind any. A dent of three or
+    more is taken only on a concave edge (``taken``): there the blend runs on
+    into it until it meets all three, where a square end left a flat face
+    standing in its mouth (18 faces for 17), and OCCT fails. On a convex
+    edge the trim failed BOP's check, and the square end is OCCT's part.
     """
 
-    def __init__(self, point, tangent, walls):
+    def __init__(self, point, tangent, walls, concave=False):
         self.point = point
         self.tangent = tangent
         self.walls = walls
         kept = [other.past(_inside(wall.faces[0])) < ON_WALL
                 for wall in walls for other in walls if other is not wall]
         self.both = all(kept)
-        self.taken = self.both or (len(walls) == 2 and not any(kept))
+        self.taken = self.both or (not any(kept) and (len(walls) == 2 or concave))
         self.facing = min(w.facing for w in walls)
 
     @property
@@ -621,8 +622,9 @@ class _End:
 
 def _end_walls(shape, edge):
     """The two ends of an open edge, from its first vertex, as ``_End``\\ s;
-    ``None`` when an end's walls are not one, two, or a point of more, or
-    one runs nearly along the edge (the sweep cannot reach it)."""
+    ``None`` when an end's walls are not one, two, a point of more, or a
+    dent of more on a concave edge, or one runs nearly along the edge (the
+    sweep cannot reach it)."""
     if edge.isClosed():
         return None
     first, last = _oriented(edge)
@@ -648,7 +650,7 @@ def _end(shape, edge, u, outward):
             walls.append(_Wall([face], point, tangent))
     if not walls or min(w.facing for w in walls) < FACING:
         return None
-    end = _End(point, tangent, walls)
+    end = _End(point, tangent, walls, concave=not _convexity(shape, edge, faces))
     return end if end.taken else None
 
 
