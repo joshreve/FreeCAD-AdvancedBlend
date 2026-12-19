@@ -385,8 +385,8 @@ its length is not). Measured, 26.3:
   kept side) is trimmed only on a concave edge: the blend runs on into it
   until it meets all three (past all is what goes), where square left a
   flat face standing in its mouth (18 faces for 17) and OCCT fails. On a
-  convex edge the trim failed BOP's check, and square is OCCT's part. A wall along the edge is where the edge
-  runs on, without a corner, into another (a rounded upright, a round end):
+  convex edge the trim failed BOP's check, and square is OCCT's part. A
+  wall along the edge is where the edge runs on, without a corner, into another (a rounded upright, a round end):
   there is nothing to end on, and OCCT's fillet takes the whole tangent
   chain. The solver does too now (`surface.runs_on`, before pre-flight, so
   the diagnosis and the validator's volume bound see the run): the next
@@ -397,9 +397,23 @@ its length is not). Measured, 26.3:
   where the sections are one; asked for at different sizes there, refused
   with the reason. Against OCCT: the point, its volume and face count; the
   rounded upright (convex, concave) and the round end, its volume and face
-  count, laws and G2 with its face count. Still square: a dent of three,
-  and a wall tangent to the edge with nothing to run on into (OCCT's own
-  part is invalid there).
+  count, laws and G2 with its face count. Still square: a dent of three on
+  a convex edge, and a wall tangent to the edge with nothing to run on into
+  (OCCT's own part is invalid there).
+- **Demo (2026-12-19).** `demo/make_demo.py` builds
+  `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
+  Fillet, and the feature the panel would write. Built headless always (as
+  a macro it runs itself in a process of its own, then opens the file to
+  colour it): built in the GUI, every recompute re-ran each failed stock
+  fillet, slower with every row. Stock's outcome comes from the corpus
+  worker in its own process (`occt-1822-oversized` crashes the kernel).
+  `rib-top`'s stock solid (invalid, non-positive volume) hangs FreeCAD
+  26.3's display at 1 GB when shown, so it is not built; a hidden object is
+  not meshed. A stock solid spiking past 1.5 times its part's box is
+  hidden. Colours by Label2 (what each object is); the 3D labels are
+  short, their tree names say it in full. Bash's `timeout` does not end a
+  hung FreeCAD window and a Python timer cannot fire while the mesher holds
+  the GIL: probes kill from PowerShell (`WaitForExit`, `Stop-Process`).
 - **A hole through the edge (2026-12-18, #25).** A hole narrower than the
   blend splits its edge and leaves each piece no wall to end on (no wall
   the whole section crosses: `Unreachable`, so square, a ridge between the

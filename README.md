@@ -91,6 +91,34 @@ The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 > of a thin plate is perfectly legitimate. The benchmark caught that on its first
 > run.
 
+## Demo
+
+`demo/AdvancedBlend-demo.FCStd` shows 33 of the corpus's cases, before and
+after, in three sections: radius laws and G2 sections (stock cannot express
+them), parts where stock FreeCAD fails or returns an invalid solid and this
+tool builds the blend as asked, and parts where it offers a change to the
+part instead (accepted in the file). Each case is one row, left to right:
+
+- **grey**: the part, with the edges asked for in **red**;
+- **pink**: stock FreeCAD's Part Fillet, where it builds anything at all (a
+  fillet that fails is in the tree; recompute it to see its error);
+- **green**: this tool's result, built as asked, or **amber** where a
+  suggestion was accepted.
+
+Each result is the feature the panel writes (an AdvancedBlend, or a plain
+Part Fillet where one does), so double-click it to open the panel and change
+it. The short label over each object is spelled out in full in the tree.
+With the addon not installed the shapes still show, as stored.
+
+Two stock results are not shown: one (`occt-1822-oversized`) crashes the
+geometry kernel, and one (`rib-top`) is an invalid solid that hangs FreeCAD
+26.3 when it is drawn. To rebuild the file, run `demo/make_demo.py` as a
+macro (about a minute), or headless, without colours:
+
+```bash
+python -I demo/make_demo.py demo/AdvancedBlend-demo.FCStd
+```
+
 ## Roadmap
 
 | Phase | Scope |
