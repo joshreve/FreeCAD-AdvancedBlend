@@ -4,6 +4,10 @@ version = "0.1.0"
 description = "Advanced blend and fillet tools for FreeCAD"
 requires-python = ">=3.11"
 license = { text = "LGPL-2.1-or-later" }
+
+[project.urls]
+Repository = "https://github.com/joshreve/FreeCAD-AdvancedBlend"
+Issues = "https://github.com/joshreve/FreeCAD-AdvancedBlend/issues"
 # No runtime dependencies on purpose: the 26.3 Addon Manager takes Python
 # packages from published constraints files and no longer contacts PyPI.
 dependencies = []

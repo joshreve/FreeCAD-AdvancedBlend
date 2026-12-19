@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Phase 0 of the bridge plan: surface-built faces keep stable names.
 
 A downstream reference to a blend face must follow it through upstream edits

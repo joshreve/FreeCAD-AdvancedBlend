@@ -11,9 +11,9 @@
   <date>2026-12-12</date>
   <maintainer email="j.a.shreve@gmail.com">Shreve</maintainer>
   <license file="LICENSE">LGPL-2.1-or-later</license>
-  <url type="repository" branch="main">https://github.com/REPLACE_ME/freecad-blend</url>
-  <url type="readme">https://github.com/REPLACE_ME/freecad-blend/blob/main/README.md</url>
-  <url type="bugtracker">https://github.com/REPLACE_ME/freecad-blend/issues</url>
+  <url type="repository" branch="main">https://github.com/joshreve/FreeCAD-AdvancedBlend</url>
+  <url type="readme">https://github.com/joshreve/FreeCAD-AdvancedBlend/blob/main/README.md</url>
+  <url type="bugtracker">https://github.com/joshreve/FreeCAD-AdvancedBlend/issues</url>
   <icon>freecad/blend/resources/icons/blend.svg</icon>
   <tag>fillet</tag>
   <tag>blend</tag>

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """The far side of ``isolation``: solve requests in a separate process.
 
 Takes the ``sys.path`` entries it needs as arguments, then reads jobs from

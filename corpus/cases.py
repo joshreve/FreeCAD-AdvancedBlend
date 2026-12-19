@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Blend cases, including ones stock FreeCAD gets wrong.
 
 Each case is a :class:`Case`: a shape builder, an edge selector and a radius

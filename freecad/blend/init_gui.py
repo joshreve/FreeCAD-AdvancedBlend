@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Workbench registration for the blend tool.
 
 The classname here must match <classname> in package.xml.

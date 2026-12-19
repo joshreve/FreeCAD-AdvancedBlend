@@ -80,8 +80,8 @@ Read from 26.3's own `Mod/AddonManager/addonmanager_metadata.py`, and both
   `importlib.import_module(f"{mod}.init_gui")`, so the `freecad/<name>/init_gui.py`
   namespace layout is supported. Not yet proven by a real GUI load: that is the
   `Mod` symlink step.
-- The repository URLs in `package.xml` are still `REPLACE_ME` until the GitHub
-  repos exist.
+- The repository is https://github.com/joshreve/FreeCAD-AdvancedBlend
+  (`package.xml`'s URLs).
 
 ## Probe output
 

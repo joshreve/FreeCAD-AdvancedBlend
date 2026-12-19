@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """An independent judge of a blend result.
 
 Deliberately not ``freecad.blend.validate``: a benchmark that scores the tool with

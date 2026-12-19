@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Score one case in one process, so that a crash costs only that case.
 
     python -I corpus/worker.py <case> stock|ours

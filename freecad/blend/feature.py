@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Writing a solved blend back into a document.
 
 Same instinct as the kids addon: **prefer native object types**. A

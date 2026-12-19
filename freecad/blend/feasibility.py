@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Pre-flight feasibility: refuse impossible radii before OCCT is asked.
 
 Oversized fillets are not merely a failed build. Upstream they crash inside

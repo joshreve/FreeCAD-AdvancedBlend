@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """The blend panel: edges, radii, and why a blend fails.
 
 ``Model`` holds the rows and does the work, without Qt, so it is tested

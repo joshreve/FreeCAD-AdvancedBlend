@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Headless FreeCAD test harness.
 
 FreeCAD is imported as a module from its own interpreter, so these tests run

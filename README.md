@@ -116,4 +116,7 @@ python -m venv --system-site-packages .venv   # from FreeCAD's own interpreter
 
 ## License
 
-LGPL-2.1-or-later, matching FreeCAD.
+Copyright (C) 2026 Shreve. LGPL-2.1-or-later, the same as FreeCAD: you may
+redistribute and modify it under the terms of the GNU Lesser General Public
+License, version 2.1 or (at your option) any later version. The full text is
+in [`LICENSE`](LICENSE); each source file says so in an SPDX line.

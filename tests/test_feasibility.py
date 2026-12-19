@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Feasibility must bound radius by the right geometry.
 
 The first draft bounded by the edge's own length and the part's bounding box,

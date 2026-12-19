@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """View provider for AdvancedBlend: its icon, its base tucked under it, editing."""
 import os
 

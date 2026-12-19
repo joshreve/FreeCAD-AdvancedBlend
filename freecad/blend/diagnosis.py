@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Why doesn't a blend fit? Contact lines, fit radius and overflow class.
 
 A blend of radius ``r`` on a straight edge between two flat faces touches each

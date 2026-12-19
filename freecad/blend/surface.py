@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Surface-built blends: what OCCT's fillet cannot express.
 
 ``BRepFilletAPI_MakeFillet`` reaches Python with a constant radius or a linear

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """freecad-blend: an advanced blend and fillet tool for FreeCAD.
 
 Stock FreeCAD will hand back a silently invalid solid. On the installed build::

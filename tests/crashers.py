@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Strategies that misbehave on purpose, for the isolation tests.
 
 Imported only inside a worker process, by name.

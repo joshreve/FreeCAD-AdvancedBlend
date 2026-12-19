@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Honest validation of a blend result.
 
 OCCT's success flag cannot be trusted. Upstream has cases where ``IsDone()``

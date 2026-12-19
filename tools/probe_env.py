@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Phase 0 environment probe.
 
 Run against each new FreeCAD release and commit the output to docs/ENVIRONMENT.md.

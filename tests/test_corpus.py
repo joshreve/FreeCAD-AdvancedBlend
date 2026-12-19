@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """The corpus itself: every case builds a sound input, and the oracle is honest."""
 
 

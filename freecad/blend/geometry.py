@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Small geometric helpers shared by the solver, pre-flight and validation.
 
 A *spec* is ``(edge, radius)``, ``(edge, r1, r2)`` or ``(edge, Law)``: a

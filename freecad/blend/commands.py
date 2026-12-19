@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """GUI commands. The interesting behaviour is in strategies/feasibility/validate."""
 import os
 

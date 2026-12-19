@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Crash isolation: run risky blend attempts in a separate FreeCAD process.
 
 An oversized fillet can be an access violation inside OCCT (#1808, #1822), and

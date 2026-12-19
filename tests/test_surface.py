@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Surface-built blends: radius laws and G2 sections, beside OCCT's own."""
 import math
 

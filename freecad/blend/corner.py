@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Corner patches: where surface-built blends meet at a vertex.
 
 Each blend stops short of the corner, at a cross-section, so the hole left at

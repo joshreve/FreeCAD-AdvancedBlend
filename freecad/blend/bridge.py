@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Bridges: making a blend that does not fit as asked, fit.
 
 When the faces round an edge cannot hold the blend asked for (``diagnosis``

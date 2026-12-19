@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """The strategy solver.
 
 A blend request is not one OCCT call, it is an ordered search. Each strategy is a

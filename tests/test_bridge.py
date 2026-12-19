@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """Bridges: intermediate geometry that makes a blend that does not fit, fit."""
 import pytest
 

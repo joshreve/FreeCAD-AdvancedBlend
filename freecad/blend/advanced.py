@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Shreve
 """``AdvancedBlend``: a parametric blend that re-solves on every recompute.
 
 Its edges are a ``PropertyLinkSub``, which FreeCAD's toponaming keeps pointing
