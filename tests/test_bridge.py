@@ -535,3 +535,54 @@ def test_laws_and_g2_by_a_hole_leave_it_open(section):
     # hole it is filled.
     assert not result.isInside(FreeCAD.Vector(15, 9.5, 3.2), 1e-7, True)
     assert result.isInside(FreeCAD.Vector(13, 9.5, 3.2), 1e-7, True)
+
+
+@pytest.mark.parametrize("x", [15.0, 16.4, 4.1])
+def test_a_small_hole_between_stations_is_found(x):
+    """Stations are 2.8 mm apart on this 30 mm foot; a 1.2 mm hole between
+    two of them is found by the station opposite its rim."""
+    import Part
+
+    import FreeCAD
+    from freecad.blend import diagnosis
+
+    v = FreeCAD.Vector
+    foot = Part.makeBox(30, 30, 3).fuse(Part.makeBox(30, 5, 15, v(0, 10, 3))).removeSplitter()
+    shape = foot.cut(Part.makeCylinder(0.6, 10, v(x, 9.0, -1)))
+    edge = [e for e in shape.Edges if abs(e.BoundBox.YMin - 10) < 1e-6
+            and abs(e.BoundBox.YMax - 10) < 1e-6 and abs(e.BoundBox.ZMax - 3) < 1e-6][0]
+    item = diagnosis.diagnose(shape, [(edge, 1.5)])[0]
+    assert item.kind == diagnosis.OBSTACLE
+    assert item.fit == pytest.approx(0.4)
+    assert _station_point_x(item) == pytest.approx(x, abs=1e-6)
+
+
+def _station_point_x(item):
+    from freecad.blend import diagnosis
+
+    return diagnosis._station_point(item.edge, item.where).x
+
+
+def test_a_boss_root_by_a_hole_leaves_it_open():
+    """A curved foot: its stations missed the hole, so nothing was tried
+    but OCCT (invalid) and the surface builder (a lid, and it did not close)."""
+    import Part
+
+    import FreeCAD
+    from freecad.blend import strategies
+
+    v = FreeCAD.Vector
+    base = Part.makeBox(30, 30, 3).fuse(Part.makeCylinder(5, 10, v(15, 15, 3))).removeSplitter()
+    hole = Part.makeCylinder(0.5, 10, v(15, 9.2, -1))
+    shape = base.cut(hole)
+
+    def root(s):
+        return [e for e in s.Edges if e.Curve.TypeId == "Part::GeomCircle"
+                and abs(e.BoundBox.ZMax - 3) < 1e-9 and e.Curve.Radius > 4.9]
+
+    result, attempts = strategies.solve(shape, [(e, 1.5) for e in root(shape)])
+    assert result is not None and attempts[-1].name == "bridge_r1"
+    stock = base.makeFillet(1.5, root(base)).cut(hole)
+    assert result.isValid()
+    assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
+    assert len(result.Faces) == len(stock.Faces)

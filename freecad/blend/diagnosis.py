@@ -21,7 +21,9 @@ D5    a sliver: across the edge hit is a face far narrower than the radius
 D6    nothing: it fits, but OCCT failed anyway (set by the caller)
 ====  =======================================================================
 
-Measured: straight edges between flat faces, and circles where a cylinder
+Stations are spread along the edge, with one more opposite each edge inside
+the faces (a small hole between stations would be missed). Measured: straight
+edges between flat faces, and circles where a cylinder
 meets a flat face square to its axis (a boss's root or top, a hole's rim).
 Anything else reports ``None`` and the caller falls back on ``feasibility``'s
 neighbour bound.
@@ -74,6 +76,7 @@ class Diagnosis:
     face: object = None                           # on this support face
     where: float | None = None                    # station (0-1) of the worst point
     sides: list = field(default_factory=list)
+    stations: list = field(default_factory=list)  # where it was measured (0-1)
 
     @property
     def measured(self):
@@ -264,6 +267,26 @@ def _setback(inwards):
     return 1.0 / math.tan(wedge / 2.0)
 
 
+def _stations(edge, faces):
+    """``STATIONS``, and the points of the edge nearest each other edge of
+    its faces: a hole narrower than the gap between two stations would be
+    walked past. Opposite it, the walk runs into its rim."""
+    found = set(STATIONS)
+    first, last = edge.FirstParameter, edge.LastParameter
+    for face in faces:
+        for other in face.Edges:
+            if other.isSame(edge) or geometry.shares_vertex(other, edge):
+                continue
+            try:
+                _distance, pairs, _info = edge.distToShape(other)
+                ts = [(edge.Curve.parameter(on_edge) - first) / (last - first)
+                      for on_edge, _on_other in pairs]
+            except Exception:
+                continue
+            found.update(round(t, 9) for t in ts if STATIONS[0] < t < STATIONS[-1])
+    return sorted(found)
+
+
 def _station_point(edge, t):
     first, last = edge.FirstParameter, edge.LastParameter
     return edge.valueAt(first + (last - first) * t)
@@ -314,10 +337,11 @@ def diagnose_edge(shape, spec, specs):
     if setback is None:
         return found
 
+    found.stations = stations = _stations(edge, faces)
     for face, inward in zip(faces, inwards, strict=True):
         side = Side(face, inward, setback, [], [], [])
         straight = edge.Curve.TypeId == "Part::GeomLine"
-        for t in STATIONS:
+        for t in stations:
             point = _station_point(edge, t)
             if not straight:  # square to a circle turns with it
                 inward = _inward(face, edge, point)
@@ -339,7 +363,7 @@ def diagnose_edge(shape, spec, specs):
         found.sides.append(side)
 
     worst = None
-    for i, t in enumerate(STATIONS):
+    for i, t in enumerate(stations):
         point = _station_point(edge, t)
         station = None
         for side in found.sides:

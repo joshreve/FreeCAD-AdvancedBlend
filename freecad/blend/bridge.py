@@ -766,7 +766,7 @@ def _sliver_faces(shape, found):
     for item in found:
         if item.kind != diagnosis.SLIVER_CLASS or item.where is None:
             continue
-        index = diagnosis.STATIONS.index(item.where)
+        index = item.stations.index(item.where)
         for side in item.sides:
             if not side.face.isSame(item.face):
                 continue
@@ -883,7 +883,7 @@ def _fitted(spec, item):
     """The spec, shrunk to fit: a law where the room varies along the edge."""
     if item.fit is None or item.fits_as_asked:
         return spec
-    stations = [(t, f) for t, f in zip(diagnosis.STATIONS, item.fits, strict=True)
+    stations = [(t, f) for t, f in zip(item.stations, item.fits, strict=True)
                 if f is not None]
     need = [diagnosis._radius_at(spec, t) for t, _ in stations]
     sizes = [min(n, f * FIT_MARGIN) for n, (_t, f) in zip(need, stations, strict=True)]

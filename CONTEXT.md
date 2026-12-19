@@ -404,8 +404,16 @@ its length is not). Measured, 26.3:
   past a boss, it built right already (a cut, or a union, either way). R1
   takes laws and G2 now: its blend is the plain solver's. Against OCCT's
   round then the hole taken right up: through, blind, a pocket, a hole in
-  the wall: **its volume and face count**. Not yet: a curved foot (a boss's
-  root) by a hole, where the diagnosis does not see the hole (#28).
+  the wall: **its volume and face count**.
+- **Stations opposite every edge in the faces (2026-12-18, #28).** The
+  diagnosis walked from 11 stations spread along the edge, so a hole
+  narrower than the gap between two was walked past: round a boss's foot
+  (34 degrees apart) a hole 0.3 mm from it was never seen, D6, and nothing
+  built; on a straight foot only a hole at a station was found. Now each
+  edge of the support faces adds the station on the edge nearest it, where
+  the walk runs into its rim (D4). A Diagnosis keeps its `stations`; R5's
+  fitted law reads them. The boss's foot by a hole: R1, OCCT's round then
+  the hole, **its volume and face count**.
 - **Blending changed the part (a bug, found 2026-12-18).** `removeSplitter`
   on a result reshaped faces it shared with the input in place (a round
   end's cylinder grew from 316 to 718 mm2), and the next blend of the same

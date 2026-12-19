@@ -268,6 +268,13 @@ def _hole_by_foot():
     return part.cut(Part.makeCylinder(0.6, 10, _v(15, 9, -1)))
 
 
+def _hole_by_boss():
+    """A boss on a plate with a 1 mm hole 0.3 mm from its foot."""
+    import Part
+    part = Part.makeBox(30, 30, 3).fuse(Part.makeCylinder(5, 10, _v(15, 15, 3))).removeSplitter()
+    return part.cut(Part.makeCylinder(0.5, 10, _v(15, 9.2, -1)))
+
+
 def _along(y, z):
     def select(shape):
         return [e for e in _flat_at(z)(shape)
@@ -720,6 +727,10 @@ CASES = [
          overflow="D4", accepts=("R1",)),
     Case("hole-by-a-wall-foot", _hole_by_foot, _along(10, 3), 1.5,
          "A hole in the plate 1 mm before a wall, the foot at 1.5: left open.",
+         overflow="D4", accepts=("R1",)),
+    Case("hole-by-a-boss-root", _hole_by_boss,
+         lambda s: [e for e in CIRCLES_AT(3)(s) if e.Curve.Radius > 1], 1.5,
+         "A hole in the plate 0.3 mm from a boss's foot, the foot at 1.5: left open.",
          overflow="D4", accepts=("R1",)),
     Case("law-through-a-hole", _hole_through_edge, _along(0, 20),
          _law([(0, 1.2), (0.5, 1.8), (1, 1.2)]),
