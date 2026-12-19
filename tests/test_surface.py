@@ -471,3 +471,147 @@ def test_law_volume_lies_between_its_extremes_on_a_concave_edge():
     large = shape.makeFillet(3.0, [edge]).Volume
     assert small < result.Volume < large
     assert math.isfinite(result.Volume)
+
+
+def _three(case):
+    """A block whose x=20 end comes to a three-faced point (or dent) at the
+    top front corner B: the top front edge ends where three walls meet.
+    ``-foot``: turned over and stood on a plate, the front foot edge ends
+    there, concave."""
+    import Part
+
+    import FreeCAD
+
+    v = FreeCAD.Vector
+    q, p = {"point": ((22, 1, 4), (22, 5, 6)), "lopsided": ((23, 2, 2), (21, 6, 7)),
+            "dent": ((18, 1, 4), (18, 5, 6))}[case.split("-")[0]]
+    a, b, c, d = v(0, 0, 0), v(20, 0, 0), v(20, 10, 0), v(0, 10, 0)
+    up = v(0, 0, 8)
+    A, B, C, D = a + up, b + up, c + up, d + up
+    Q, P = v(*q), v(*p)
+    polygons = [[a, d, c, b], [A, B, C, D], [a, b, B, A], [c, d, D, C], [d, a, A, D],
+                [b, B, Q], [B, P, Q], [B, C, P], [C, c, P], [P, c, Q], [Q, c, b]]
+    shape = Part.Solid(Part.Shell([Part.Face(Part.makePolygon(x + [x[0]])) for x in polygons]))
+    if shape.Volume < 0:
+        shape.reverse()
+    z = 8
+    if case.endswith("-foot"):
+        shape = shape.mirror(v(0, 0, 4), v(0, 0, 1))
+        shape = shape.fuse(Part.makeBox(50, 40, 3, v(-15, -20, -3))).removeSplitter()
+        z = 0
+    edge = [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomLine"
+            and 15 < e.Length < 21 and abs(e.BoundBox.ZMin - z) < 1e-6
+            and abs(e.BoundBox.ZMax - z) < 1e-6 and abs(e.BoundBox.YMax) < 1e-6
+            and abs(e.BoundBox.YMin) < 1e-6][0]
+    return shape, edge
+
+
+@pytest.mark.parametrize("case", ["point", "lopsided", "dent"])
+def test_an_edge_ends_on_three_walls_as_occt_does(case):
+    """At a point the blend is trimmed at all three walls (square, it left a
+    sliver: 13 faces for OCCT's 12). A dent of three stays square, which is
+    OCCT's part: judged by whole faces, its walls were read wrong."""
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    shape, edge = _three(case)
+    ends = surface._end_walls(shape, edge)
+    assert (ends is not None) == (case != "dent")
+    result = surface.surface_built(shape, [(edge, Law([(0, 1.0)]))])
+    stock = shape.makeFillet(1.0, [edge])
+    assert validate.validate(result, shape).ok
+    assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
+    assert len(result.Faces) == len(stock.Faces)
+
+
+@pytest.mark.parametrize("case", ["point", "point-foot"])
+@pytest.mark.parametrize("law, section", [
+    ([(0, 1.0)], "circular"), ([(0, 0.7), (1, 1.2)], "circular"), ([(0, 1.0)], "g2")])
+def test_a_blend_ending_on_three_walls_stays_behind_them(case, law, section):
+    """At the foot (OCCT fails there) a square end ran 0.17 mm through the
+    wall leaning back over it: a 0.096 mm3 lump. Now nothing the blend adds
+    or keeps lies past a wall near the end."""
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    shape, edge = _three(case)
+    before = [f.Area for f in shape.Faces]
+    result = surface.surface_built(shape, [(edge, Law(law, section))])
+    assert validate.validate(result, shape).ok
+    end = surface._end_walls(shape, edge)[1]
+    changed = result.cut(shape) if case.endswith("-foot") else shape.cut(result)
+    near = [x.Point for x in changed.Vertexes if (x.Point - end.point).Length < 5]
+    assert near and max(end.past(p) for p in near) < 1e-6
+    assert [f.Area for f in shape.Faces] == before
+
+
+def _upright(case):
+    """``rounded``: a block with its x=20 front upright rounded at 3, the top
+    (``-concave``: the foot on a plate) front edge running on into the round.
+    ``round-end``: a block ending in a half cylinder its front face is
+    tangent to. ``tall-boss``: the same cylinder standing taller than it."""
+    import Part
+
+    import FreeCAD
+
+    v = FreeCAD.Vector
+    if case.startswith("rounded"):
+        box = Part.makeBox(20, 10, 8)
+        shape = box.makeFillet(3.0, [e for e in box.Edges if e.BoundBox.XMin > 20 - 1e-6
+                                     and e.BoundBox.YMax < 1e-6])
+        if case.endswith("-concave"):
+            shape = shape.fuse(Part.makeBox(50, 40, 3, v(-15, -20, -3))).removeSplitter()
+    else:
+        height = 8 if case == "round-end" else 14
+        shape = Part.makeBox(20, 10, 8).fuse(Part.makeCylinder(5, height, v(20, 5, 0)))
+        shape = shape.removeSplitter()
+    z = 0 if case.endswith("-concave") else 8
+    edge = [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomLine" and e.Length > 10
+            and e.Length < 21 and abs(e.BoundBox.ZMin - z) < 1e-6
+            and abs(e.BoundBox.ZMax - z) < 1e-6 and abs(e.BoundBox.YMax) < 1e-6][0]
+    return shape, edge
+
+
+@pytest.mark.parametrize("case", ["rounded", "rounded-concave", "round-end"])
+def test_an_edge_running_on_into_a_round_takes_the_run_as_occt_does(case):
+    """No wall to end on where the edge only turns: OCCT's fillet takes the
+    whole tangent chain, and so does the surface builder now. Square, it
+    left a step (2.4 mm3 at the rounded upright)."""
+    from freecad.blend import strategies, surface, validate
+    from freecad.blend.geometry import Law
+
+    shape, edge = _upright(case)
+    assert len(surface.runs_on(shape, [(edge, 1.0)])) > 1  # round the end, along the back
+    stock = shape.makeFillet(1.0, [edge])
+    for law, exact in ((Law([(0, 1.0)]), True), (Law([(0, 0.8), (1, 1.2)]), False),
+                       (Law([(0, 1.0)], "g2"), False)):
+        result, attempts = strategies.solve(shape, [(edge, law)])
+        assert result is not None and attempts[-1].name == "surface_built"
+        assert validate.validate(result, shape).ok
+        assert len(result.Faces) == len(stock.Faces)
+        if exact:
+            assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
+
+
+def test_a_convex_edge_does_not_run_on_into_a_concave_one():
+    """Against a taller boss its front face is tangent to, the top edge meets
+    the boss's root arc smoothly, but that is concave: the blend ends there
+    (square; OCCT's own result is invalid)."""
+    from freecad.blend import strategies, surface
+    from freecad.blend.geometry import Law
+
+    shape, edge = _upright("tall-boss")
+    assert len(surface.runs_on(shape, [(edge, 1.0)])) == 1
+    result, _attempts = strategies.solve(shape, [(edge, Law([(0, 1.0)]))])
+    assert result is not None and result.isValid()
+
+
+def test_a_run_asked_for_at_different_sizes_where_it_joins_says_so():
+    from freecad.blend import surface
+    from freecad.blend.geometry import Law
+
+    shape, edge = _upright("rounded")
+    run = surface.runs_on(shape, [(edge, 1.0)])
+    specs = [(e, Law([(0, 0.8), (1, 1.2)])) for e, _r in run]
+    reason = surface.applicable(shape, specs)
+    assert reason is not None and "different sizes" in reason

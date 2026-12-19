@@ -275,6 +275,29 @@ def _hole_by_boss():
     return part.cut(Part.makeCylinder(0.5, 10, _v(15, 9.2, -1)))
 
 
+def _rounded_upright():
+    """A block with its x=20 front upright rounded at 3."""
+    import Part
+    box = Part.makeBox(20, 10, 8)
+    return box.makeFillet(3.0, [e for e in box.Edges if e.BoundBox.XMin > 20 - 1e-6
+                                and e.BoundBox.YMax < 1e-6])
+
+
+def _three_walled_point():
+    """A block whose x=20 end comes to a three-faced point at its top front corner."""
+    import Part
+    a, b, c, d = _v(0, 0, 0), _v(20, 0, 0), _v(20, 10, 0), _v(0, 10, 0)
+    up = _v(0, 0, 8)
+    A, B, C, D = a + up, b + up, c + up, d + up
+    Q, P = _v(22, 1, 4), _v(22, 5, 6)
+    polygons = [[a, d, c, b], [A, B, C, D], [a, b, B, A], [c, d, D, C], [d, a, A, D],
+                [b, B, Q], [B, P, Q], [B, C, P], [C, c, P], [P, c, Q], [Q, c, b]]
+    shape = Part.Solid(Part.Shell([Part.Face(Part.makePolygon(x + [x[0]])) for x in polygons]))
+    if shape.Volume < 0:
+        shape.reverse()
+    return shape
+
+
 def _along(y, z):
     def select(shape):
         return [e for e in _flat_at(z)(shape)
@@ -701,6 +724,12 @@ CASES = [
              (x.Point - _v(0, 0, 8)).Length < 1e-6 for x in e.Vertexes)],
          _law([(0, 1.0)], "g2"),
          "A G2 corner whose front edge runs on into a boss: patched, and ended on it."),
+    Case("law-into-a-rounded-upright", _rounded_upright,
+         lambda s: [e for e in _along(0, 8)(s) if e.Length > 10], _law([(0, 0.8), (1, 1.2)]),
+         "A ramp along an edge running on into a rounded upright: takes the run, as OCCT does."),
+    Case("g2-on-a-three-walled-point", _three_walled_point,
+         lambda s: [e for e in _along(0, 8)(s) if e.Length > 15], _law([(0, 1.0)], "g2"),
+         "A G2 section ending where three walls meet, at a point: trimmed at all three."),
     Case("g2-boss-root", lambda: _boss(), CIRCLES_AT(5), _law([(0, 1.5)], "g2"),
          "A curvature-continuous section at the foot of a boss: concave, swept."),
     Case("law-at-a-corner", _box(), CORNER_EDGES, _law([(0, 1), (1, 2)]),

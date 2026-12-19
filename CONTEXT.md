@@ -375,9 +375,29 @@ its length is not). Measured, 26.3:
   walls the same way (a ruled loft past the end: `MakeFilling` against a
   swept blend face is an access violation); a bridge's cliff profile too
   (square, it left a lump at one leaning end and a notch at the other, of
-  equal volume). Still square: an end with three walls or one along the
-  edge. Refused: a G2 concave foot of a spline into a
-  boss (BOP loses the wedge's piece at one end, cut or split).
+  equal volume). Refused: a G2 concave foot of a spline into a boss (BOP
+  loses the wedge's piece at one end, cut or split).
+- **Three walls, and runs (2026-12-19, #26).** An end of three or more
+  walls is trimmed when they make a point (each on every other's kept
+  side): behind all of them. Square, a point left a sliver (13 faces for
+  OCCT's 12), and at a foot standing on a plate a lump through the wall
+  leaning back over it (0.096 mm3). A dent of three stays square: judged
+  by whole faces its walls were read wrong (material left past all three),
+  and square is OCCT's part there. A wall along the edge is where the edge
+  runs on, without a corner, into another (a rounded upright, a round end):
+  there is nothing to end on, and OCCT's fillet takes the whole tangent
+  chain. The solver does too now (`surface.runs_on`, before pre-flight, so
+  the diagnosis and the validator's volume bound see the run): the next
+  edge at the size the blend has there, in the spec's form (a radius stays
+  a radius, for OCCT), only onto an edge turning the same way (a convex top
+  edge does not run on into a taller boss's concave root). Where two such
+  edges are both asked for, no corner patch: each ends square at the join,
+  where the sections are one; asked for at different sizes there, refused
+  with the reason. Against OCCT: the point, its volume and face count; the
+  rounded upright (convex, concave) and the round end, its volume and face
+  count, laws and G2 with its face count. Still square: a dent of three,
+  and a wall tangent to the edge with nothing to run on into (OCCT's own
+  part is invalid there).
 - **A hole through the edge (2026-12-18, #25).** A hole narrower than the
   blend splits its edge and leaves each piece no wall to end on (no wall
   the whole section crosses: `Unreachable`, so square, a ridge between the

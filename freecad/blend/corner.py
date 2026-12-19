@@ -73,6 +73,9 @@ def plan(shape, specs, profile):
                        if _end_at(other[0], vertex) is not None]
             if len(meeting) < 2:
                 continue
+            if len(meeting) == 2 and surface.smooth_join(specs[meeting[0][0]][0],
+                                                         specs[meeting[1][0]][0]):
+                continue  # one runs on into the other: no corner
             seen.append(vertex)
             at_vertex = shape.ancestorsOfType(vertex, Part.Edge)
             unblended = [e for e in at_vertex

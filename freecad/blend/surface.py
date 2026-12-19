@@ -103,7 +103,15 @@ def applicable(shape, specs, curved=True):
         if reason is not None:
             return "edge %d %s" % (i + 1, reason)
     meeting = [(a, b) for i, a in enumerate(specs) for b in specs[i + 1:]
-               if geometry.shares_vertex(a[0], b[0])]
+               if geometry.shares_vertex(a[0], b[0]) and not smooth_join(a[0], b[0])]
+    for i, a in enumerate(specs):
+        for b in specs[i + 1:]:
+            if smooth_join(a[0], b[0]):
+                point = _join(a[0], b[0])
+                if abs(_size_at(a, point) - _size_at(b, point)) > 1e-6 or \
+                        _law(a).section != _law(b).section:
+                    return ("edges running on into each other are asked for at "
+                            "different sizes (or sections) where they meet")
     if meeting:
         if any(not is_flat(shape, s[0]) for pair in meeting for s in pair):
             return ("blended edges meet where a corner patch cannot go: "
@@ -115,6 +123,64 @@ def applicable(shape, specs, curved=True):
         except corner.NotPatchable as exc:
             return "blended edges meet where a corner patch cannot go: %s" % exc
     return None
+
+
+def smooth_join(a, b):
+    """Do ``a`` and ``b`` run on into each other, tangent where they meet?
+
+    No corner to patch there: each blend ends square at the join, where the
+    two cross-sections are one (both square to the one tangent), and the
+    blends meet face to face, as OCCT's do along a tangent chain.
+    """
+    return geometry.shares_vertex(a, b) and geometry.tangent_at_shared_vertex(a, b)
+
+
+def _join(a, b):
+    """The point where ``a`` and ``b`` meet."""
+    return next(va.Point for va in a.Vertexes for vb in b.Vertexes
+                if (va.Point - vb.Point).Length < 1e-7)
+
+
+def _size_at(spec, point):
+    """The spec's radius at the end of its edge that is ``point``."""
+    first, last = _oriented(spec[0])
+    near_first = (spec[0].valueAt(first) - point).Length
+    near_last = (spec[0].valueAt(last) - point).Length
+    return _law(spec).at(0.0 if near_first <= near_last else 1.0)
+
+
+def runs_on(shape, specs):
+    """``specs`` and, for an edge running on into an edge not asked for
+    without a corner, that edge too, at the size the blend has there, and so
+    on round the run: as OCCT's fillet takes the whole tangent chain. There
+    is no wall to end on where the edge only turns. Only onto an edge that
+    turns the same way (a convex blend does not run on into a concave one),
+    and in the spec's own form: a radius stays a radius, for OCCT."""
+    out = list(specs)
+    frontier = list(specs)
+    while frontier:
+        spec = frontier.pop()
+        edge = spec[0]
+        for vertex in edge.Vertexes:
+            for other in shape.ancestorsOfType(vertex, type(edge)):
+                if other.isSame(edge) or geometry.is_degenerate(other) \
+                        or any(other.isSame(s[0]) for s in out):
+                    continue
+                if not smooth_join(edge, other) or len(geometry.adjacent_faces(shape, other)) != 2:
+                    continue
+                try:
+                    turns = [_convexity(shape, e, geometry.adjacent_faces(shape, e))
+                             for e in (edge, other)]
+                except RuntimeError:
+                    continue
+                if turns[0] != turns[1]:
+                    continue
+                size = _size_at(spec, vertex.Point)
+                added = ((other, geometry.Law([(0.0, size)], spec[1].section))
+                         if geometry.is_law(spec) else (other, size))
+                out.append(added)
+                frontier.append(added)
+    return out
 
 
 def _edge_scope(shape, spec, curved):
@@ -267,8 +333,10 @@ def blend_edge(shape, edge, law, profile=None):
     fused on). A curved one is sewn in: round, as it is (``_resurface``);
     open, swept on past its ends and trimmed at its end walls
     (``_resurface_open``). A straight edge whose walls lean or curve goes the
-    same way. An end with no wall the sweep can reach (more than two, or one
-    running along the edge) is cut, square.
+    same way. An end with no wall the sweep can reach (a dent of three or
+    more, or a wall along the edge with no edge to run on into) is cut,
+    square. An edge running on into another without a corner takes the run
+    with it, as OCCT's fillet does (``runs_on``, from the solver).
     """
     flat = is_flat(shape, edge)
     if not flat and edge.isClosed():
@@ -506,20 +574,24 @@ class Unreachable(Exception):
 
 class _End:
     """Where an open edge ends: its last point, the edge's tangent there
-    (pointing out of the edge), and the one or two walls it meets.
+    (pointing out of the edge), and the walls it meets.
 
-    Two walls meeting at the end bound the kept side together: where each
-    lies on the other's kept side (a point, seen from the edge), what is kept
-    is behind both; where not (a dent), behind either.
+    Walls meeting at the end bound the kept side together: where each lies
+    on every other's kept side (a point, seen from the edge), what is kept
+    is behind all; where neither of two does (a dent), behind either. Three
+    or more walls are taken only as a point: judged by whole faces, a dent
+    of three was read wrong and left material past all three (measured),
+    where a square end is OCCT's part (``taken``).
     """
 
     def __init__(self, point, tangent, walls):
         self.point = point
         self.tangent = tangent
         self.walls = walls
-        self.both = len(walls) == 1 or all(
-            other.past(_inside(wall.faces[0])) < ON_WALL
-            for wall in walls for other in walls if other is not wall)
+        kept = [other.past(_inside(wall.faces[0])) < ON_WALL
+                for wall in walls for other in walls if other is not wall]
+        self.both = all(kept)
+        self.taken = self.both or (len(walls) == 2 and not any(kept))
         self.facing = min(w.facing for w in walls)
 
     @property
@@ -549,8 +621,8 @@ class _End:
 
 def _end_walls(shape, edge):
     """The two ends of an open edge, from its first vertex, as ``_End``\\ s;
-    ``None`` when an end has more than two walls, or one the sweep cannot
-    reach (running nearly along the edge)."""
+    ``None`` when an end's walls are not one, two, or a point of more, or
+    one runs nearly along the edge (the sweep cannot reach it)."""
     if edge.isClosed():
         return None
     first, last = _oriented(edge)
@@ -574,9 +646,10 @@ def _end(shape, edge, u, outward):
             same.faces.append(face)
         else:
             walls.append(_Wall([face], point, tangent))
-    if not 1 <= len(walls) <= 2 or min(w.facing for w in walls) < FACING:
+    if not walls or min(w.facing for w in walls) < FACING:
         return None
-    return _End(point, tangent, walls)
+    end = _End(point, tangent, walls)
+    return end if end.taken else None
 
 
 def _resurface_open(shape, edge, law, profile, ends):

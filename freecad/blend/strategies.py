@@ -242,6 +242,9 @@ def solve(shape, specs, strategies=ORDER, preflight=True):
     is what lets the UI say *why* a blend failed instead of just that it did.
     """
     attempts = []
+    # An edge that runs on into another without a corner takes the run with
+    # it, as OCCT's fillet does: nothing there for the blend to end on.
+    specs = surface.runs_on(shape, specs)
 
     warnings = []
     if preflight:
