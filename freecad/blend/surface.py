@@ -190,6 +190,8 @@ def surface_built(shape, specs):
         if any(geometry.is_law(spec) for spec in specs):
             raise NotApplicable("surface-built blends need " + _scope(reason))
         return None
+    if any(_over_a_hole(shape, spec) for spec in specs):
+        return None  # R1's: suppressed, blended, and the hole cut through it
     from freecad.blend import corner
 
     corners = corner.plan(shape, specs, _profile)
@@ -208,6 +210,37 @@ def surface_built(shape, specs):
 
 #: The solver reads this to offer the strategy radius laws and G2 sections.
 surface_built.builds_laws = True
+
+
+def _over_a_hole(shape, spec):
+    """Would this concave blend lie over a hole's mouth?
+
+    A concave blend adds material: the wedge fills whatever it spans, a hole
+    in the face by a wall's foot too, leaving a lid on it. Convex, it takes
+    material away, as cutting the hole after it would, and a boss is kept;
+    concave past a boss is a union either way. Only this case differs from
+    blending before the feature.
+    """
+    from freecad.blend import diagnosis
+
+    edge = spec[0]
+    faces = geometry.adjacent_faces(shape, edge)
+    if len(faces) != 2:
+        return False
+    middle = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)
+    if _is_convex(shape, middle, [_normal(face, middle) for face in faces]):
+        return False
+    for item in diagnosis.diagnose(shape, [spec], failed=True):
+        if item.kind != diagnosis.OBSTACLE or item.blocker is None or item.face is None:
+            continue
+        feature = diagnosis.feature_faces(shape, item.face, item.blocker)
+        if not feature:
+            continue
+        rim = item.blocker.valueAt(item.blocker.FirstParameter)
+        normal = _normal(item.face, rim)
+        if all((face.CenterOfMass - rim).dot(normal) < 0 for face in feature):
+            return True  # below the face: a hole, not a boss
+    return False
 
 
 def _scope(reason):

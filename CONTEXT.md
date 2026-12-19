@@ -394,6 +394,18 @@ its length is not). Measured, 26.3:
   Against OCCT's round of the whole edge then the hole: through, blind,
   slot, two holes, a wall's foot: **volume to 3e-4, its face count**. A boss
   on the edge is left to the end walls; one piece asked for alone, too.
+- **No lid over a hole (2026-12-18, #27).** A concave blend adds
+  material, so the surface builder's wedge filled a hole in the face by a
+  wall's foot and left a lid on it; pre-flight let it by (the hole is no
+  reason to refuse), so R1 never ran. The surface builder now steps aside
+  for a concave edge whose diagnosed obstacle is a hole (its faces below
+  the face, not above: a boss), and R1, whose restore carries the hole up
+  through the fillet, builds it. Convex past a hole or boss, and concave
+  past a boss, it built right already (a cut, or a union, either way). R1
+  takes laws and G2 now: its blend is the plain solver's. Against OCCT's
+  round then the hole taken right up: through, blind, a pocket, a hole in
+  the wall: **its volume and face count**. Not yet: a curved foot (a boss's
+  root) by a hole, where the diagnosis does not see the hole (#28).
 - **Blending changed the part (a bug, found 2026-12-18).** `removeSplitter`
   on a result reshaped faces it shared with the input in place (a round
   end's cylinder grew from 316 to 718 mm2), and the next blend of the same

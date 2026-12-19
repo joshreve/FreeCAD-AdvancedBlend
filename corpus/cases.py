@@ -261,6 +261,13 @@ def _hole_through_foot():
     return part.cut(Part.makeCylinder(1, 20, _v(15, 10, -1)))
 
 
+def _hole_by_foot():
+    """A wall on a plate with a 1.2 mm hole in the plate 1 mm before it."""
+    import Part
+    part = Part.makeBox(30, 30, 3).fuse(Part.makeBox(30, 5, 15, _v(0, 10, 3))).removeSplitter()
+    return part.cut(Part.makeCylinder(0.6, 10, _v(15, 9, -1)))
+
+
 def _along(y, z):
     def select(shape):
         return [e for e in _flat_at(z)(shape)
@@ -710,6 +717,9 @@ CASES = [
          overflow="D4", accepts=("R1",)),
     Case("hole-through-wall-foot", _hole_through_foot, _along(10, 3), 1.5,
          "A 2 mm hole through a wall's foot, both pieces at 1.5: the hole cuts the fillet.",
+         overflow="D4", accepts=("R1",)),
+    Case("hole-by-a-wall-foot", _hole_by_foot, _along(10, 3), 1.5,
+         "A hole in the plate 1 mm before a wall, the foot at 1.5: left open.",
          overflow="D4", accepts=("R1",)),
     Case("law-through-a-hole", _hole_through_edge, _along(0, 20),
          _law([(0, 1.2), (0.5, 1.8), (1, 1.2)]),

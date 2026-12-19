@@ -1,23 +1,23 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 72 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 71 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
 | | |
 |---|---|
-| cases | 88 |
+| cases | 89 |
 | stock silently invalid | 12 |
 | stock crashed | 1 |
-| stock failed loudly | 18 |
+| stock failed loudly | 19 |
 | bad stock results caught | 10 |
 | bad stock results rescued | 3 |
-| stock failures rescued | 6 |
+| stock failures rescued | 7 |
 | beyond stock, built | 13 |
 | beyond stock, refused | 2 |
 | false refusals | 0 |
-| overflow cases | 30 |
-| overflow rescued | 9 |
+| overflow cases | 31 |
+| overflow rescued | 10 |
 | overflow offered a suggestion | 19 |
 | wrong treatment | 0 |
 | returned invalid | 0 |
@@ -101,6 +101,7 @@ boss-near-edge                     failed              valid (surface_built)
 hole-near-corner                   SILENTLY-INVALID    valid (bridge_r1)
 hole-through-edge                  failed              valid (rejoined)
 hole-through-wall-foot             failed              valid (rejoined)
+hole-by-a-wall-foot                failed              valid (bridge_r1)
 law-through-a-hole                 n/a                 valid (rejoined)
 step-0.2                           failed              suggested (R1)
 wall-foot-oversized                failed              valid (bridge_r3)

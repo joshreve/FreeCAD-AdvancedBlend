@@ -463,3 +463,75 @@ def test_expand_puts_the_fillet_before_a_hole_through_the_edge(doc):
     assert why is None and result is cut
     assert cut.Base.TypeId == "Part::Fillet" and len(cut.Base.Edges) == 1
     assert cut.Shape.Volume == pytest.approx(volume, abs=1e-3)
+
+
+def _by_foot(kind):
+    """A wall on a plate, a feature by the wall's foot, the foot, and the
+    feature as a tool reaching up past where a 1.5 mm fillet would be."""
+    import Part
+
+    import FreeCAD
+
+    v = FreeCAD.Vector
+    box = Part.makeBox(20, 20, 20)
+    foot = Part.makeBox(30, 30, 3).fuse(Part.makeBox(30, 5, 15, v(0, 10, 3))).removeSplitter()
+    base, tool, op, y, z = {
+        "hole": (foot, Part.makeCylinder(0.6, 10, v(15, 9.0, -1)), "cut", 10, 3),
+        "blind": (foot, Part.makeCylinder(0.6, 3, v(15, 9.0, 1.5)), "cut", 10, 3),
+        "pocket": (foot, Part.makeBox(3, 1, 3, v(14, 8.2, 2)), "cut", 10, 3),
+        "wall": (foot, Part.makeCylinder(0.6, 10, v(15, 5, 4.0), v(0, 1, 0)), "cut", 10, 3),
+        "far": (foot, Part.makeCylinder(0.6, 10, v(15, 6.0, -1)), "cut", 10, 3),
+        "boss": (foot, Part.makeCylinder(0.6, 3, v(15, 9.0, 3)), "fuse", 10, 3),
+        "convex-hole": (box, Part.makeCylinder(0.6, 30, v(10, 1.0, -5)), "cut", 0, 20),
+        "convex-boss": (box, Part.makeCylinder(0.6, 3, v(10, 1.0, 20)), "fuse", 0, 20),
+    }[kind]
+
+    def along(shape):
+        return [e for e in shape.Edges if abs(e.BoundBox.YMin - y) < 1e-6
+                and abs(e.BoundBox.YMax - y) < 1e-6 and abs(e.BoundBox.ZMin - z) < 1e-6
+                and abs(e.BoundBox.ZMax - z) < 1e-6]
+
+    # A blind hole's tool stops at the plate's top here, so the real part is
+    # cut from a tool that ends there; the reference's goes on up.
+    shape = getattr(base, op)(tool if kind != "blind" else Part.makeCylinder(
+        0.6, 1.5, v(15, 9.0, 1.5))).removeSplitter()
+    if kind == "pocket":
+        shape = base.cut(Part.makeBox(3, 1, 1, v(14, 8.2, 2)))
+    stock = getattr(base.makeFillet(1.5, along(base)), op)(tool).removeSplitter()
+    return shape, along, stock
+
+
+@pytest.mark.parametrize("kind, recipe", [
+    ("hole", "bridge_r1"), ("blind", "bridge_r1"), ("pocket", "bridge_r1"),
+    ("wall", "bridge_r1"), ("far", "all_at_once"), ("boss", "surface_built"),
+    ("convex-hole", "surface_built"), ("convex-boss", "surface_built")])
+def test_a_concave_blend_by_a_hole_leaves_it_open(kind, recipe):
+    """As if the round came first and the hole after, right through it: the
+    surface builder would lay the fillet over the hole's mouth like a lid.
+    The rest (a convex blend, a boss, a hole out of reach) it builds right."""
+    from freecad.blend import strategies
+
+    shape, along, stock = _by_foot(kind)
+    result, attempts = strategies.solve(shape, [(e, 1.5) for e in along(shape)])
+    assert result is not None and attempts[-1].name == recipe
+    assert result.isValid()
+    assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
+    assert len(result.Faces) == len(stock.Faces)
+
+
+@pytest.mark.parametrize("section", ["circular", "g2"])
+def test_laws_and_g2_by_a_hole_leave_it_open(section):
+    import FreeCAD
+    from freecad.blend import strategies
+    from freecad.blend.geometry import Law
+
+    shape, along, _stock = _by_foot("hole")
+    law = Law([(0, 1.2), (1, 1.8)]) if section == "circular" else Law([(0, 1.5)], "g2")
+    result, attempts = strategies.solve(shape, [(e, law) for e in along(shape)])
+    assert result is not None and attempts[-1].name == "bridge_r1"
+    assert result.isValid()
+    # Just over the plate, in the hole (r 0.6 about y=9) and in the fillet
+    # (outside its rolling ball, about y=8.5, z=4.5): open, where beside the
+    # hole it is filled.
+    assert not result.isInside(FreeCAD.Vector(15, 9.5, 3.2), 1e-7, True)
+    assert result.isInside(FreeCAD.Vector(13, 9.5, 3.2), 1e-7, True)

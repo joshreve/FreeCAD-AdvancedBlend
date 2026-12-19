@@ -262,6 +262,7 @@ def bridge_r1(shape, specs):
 bridge_r1.bridge = True
 bridge_r1.recipe = "R1"
 bridge_r1.label = "suppressed the feature in the way, blended, and restored it"
+bridge_r1.builds_laws = True  # the blend itself is the plain solver's
 
 
 # --- R1 through the edge: one edge, split by a hole ----------------------------
