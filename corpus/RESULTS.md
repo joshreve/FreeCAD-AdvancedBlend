@@ -1,6 +1,6 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 88 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 74 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
@@ -12,13 +12,13 @@ Stock is a `Part::Fillet` feature; both columns are judged by
 | stock failed loudly | 22 |
 | bad stock results caught | 10 |
 | bad stock results rescued | 5 |
-| stock failures rescued | 7 |
+| stock failures rescued | 11 |
 | beyond stock, built | 17 |
 | beyond stock, refused | 2 |
 | false refusals | 0 |
 | overflow cases | 35 |
-| overflow rescued | 11 |
-| overflow offered a suggestion | 22 |
+| overflow rescued | 15 |
+| overflow offered a suggestion | 18 |
 | wrong treatment | 0 |
 | returned invalid | 0 |
 | suggested invalid | 0 |
@@ -65,7 +65,7 @@ l-bracket-inner-corner             valid               valid (all_at_once)
 l-bracket-large                    valid               valid (all_at_once)
 l-bracket-unsplit                  valid               valid (all_at_once)
 coplanar-boxes-unsplit             valid               valid (all_at_once)
-step-sliver                        failed              suggested (R1)
+step-sliver                        failed              valid (bridge_across)
 step-sliver-all-edges              failed              suggested (R1)
 pipe-cross                         valid               valid (all_at_once)
 pipe-tee                           valid               valid (all_at_once)
@@ -109,7 +109,7 @@ hole-through-wall-foot             failed              valid (rejoined)
 hole-by-a-wall-foot                failed              valid (bridge_r1)
 hole-by-a-boss-root                SILENTLY-INVALID    valid (bridge_r1)
 law-through-a-hole                 n/a                 valid (rejoined)
-step-0.2                           failed              suggested (R1)
+step-0.2                           failed              valid (bridge_across)
 wall-foot-oversized                failed              valid (bridge_r3)
 pocket-one-floor-edge-oversized    failed              valid (bridge_r3)
 tapered-rib-top                    SILENTLY-INVALID    suggested (R4, R5)
@@ -125,8 +125,8 @@ faceted-arch-creases               valid               valid (all_at_once)
 faceted-arch-one-crease            valid               valid (all_at_once)
 faceted-arch-creases-oversized     failed              suggested (R5)
 roof-eave                          valid               valid (all_at_once)
-chamfer-lower-edge-oversized       failed              suggested (R5)
-wall-foot-on-stairs                failed              suggested (R5)
+chamfer-lower-edge-oversized       failed              valid (bridge_across)
+wall-foot-on-stairs                failed              valid (bridge_across)
 sewn-half-cylinders                valid               valid (all_at_once)
 sewn-half-cylinders-tilted         SILENTLY-INVALID    refused after 1 try
 occt-1808-all-edges                failed              suggested (R5)

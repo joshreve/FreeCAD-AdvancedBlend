@@ -421,9 +421,19 @@ its length is not). Measured, 26.3:
   filleted) onto the next flat, as OCCT's does on the roof
   (`feasibility._reach`, `_corner_reach`, `_room`). Only ever relaxed: the
   geometry says a star's points get a third of the old bound, and stock
-  builds them, so they keep it. Still only offered R5 (#30): a fillet that
-  must cross a narrow face, a chamfer's lower edge or a foot on stair
-  treads, diagnosed D5 (sliver) where it is D2.
+  builds them, so they keep it.
+- **Over a narrow face (2026-12-19, #30).** `bridge.bridge_across` (R3's
+  family): where one face beside the edge is too narrow for the blend
+  (diagnosed D2 or D5), the ball, held on the other, slides along it until
+  it clears the part's outline, solved in the section square to the edge
+  (`_roll`; 400 steps, then halving). The profile is the outline from the
+  edge out to the contact, closed by the ball's arc. A 1 mm chamfer under a
+  4 mm blend: tangent to the top, exactly the unchamfered block's fillet. A
+  foot on 1 mm treads at 3: over the first nose, resting on the second's.
+  Straight edges between flats, one radius, and the same outline at the
+  middle and a tenth in from each end. It also builds `step-sliver` and
+  `step-0.2` exactly (the step's nose), which sliver removal only offered,
+  changing the part: R3 added to what they accept.
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as

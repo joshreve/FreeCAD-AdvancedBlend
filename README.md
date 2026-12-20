@@ -29,7 +29,9 @@ So the first job here is not exotic geometry. It is honesty.
   sliver) and the largest radius that fits, before OCCT is asked.
 - **Bridges.** When a blend does not fit as asked, it builds intermediate
   geometry so it does: suppresses the hole in the way, blends, and restores it;
-  trims what is in the way; or rides a too-short wall's top edge (a cliff edge).
+  trims what is in the way; rides a too-short wall's top edge (a cliff edge);
+  or rolls over a face too narrow for it (a chamfer, a stair's treads) onto
+  what lies past it, as a real rolling ball would.
   When nothing exact works, the panel offers validated alternatives (a full
   round across a narrow face, the radius fitted to the room there is, the
   sliver removed) with a preview, and *Apply* stores your choice.
@@ -78,8 +80,8 @@ are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
 | ... crashes here | 0 |
 | cases stock builds correctly that this refuses | 0 |
 | radius laws and G2 sections built (stock cannot express them) | 17 of 19 |
-| requests that do not fit: built exactly (a bridge, or swept) | 11 of 35 |
-| ... offered a validated alternative instead | 22 of 35 |
+| requests that do not fit: built exactly (a bridge, or swept) | 15 of 35 |
+| ... offered a validated alternative instead | 18 of 35 |
 | invalid results returned, or suggested | 0 |
 
 The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).

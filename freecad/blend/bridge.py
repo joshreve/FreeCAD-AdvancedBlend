@@ -576,7 +576,191 @@ bridge_r3.label = "ran the blend over the face's far edge (a cliff edge)"
 bridge_r3.builds_laws = True
 
 
-EXACT = (bridge_r1, bridge_r2, bridge_r3)
+# --- R3 across: roll over a narrow face onto what lies past it -----------------
+
+def bridge_across(shape, specs):
+    """Where a face beside the edge is too narrow for the blend, roll on past it.
+
+    A 1 mm chamfer under a blend of 4, a wall's foot on treads 1 mm deep: the
+    ball, held against the other face, cannot touch the narrow one, so it
+    slides along the face holding it until it touches the part beyond, as a
+    real ball would. That is the top past the chamfer, tangent (the result is
+    the unchamfered edge's fillet), or a tread's nose, a crease. The profile
+    is the part's own outline from the edge out to that contact, closed by the
+    ball's arc; cut (convex) or fused (concave) along the edge.
+
+    Kept to what can be solved in one cross-section: a straight edge between
+    flat faces, one radius along it, and the same outline at both ends and
+    the middle.
+    """
+    found = diagnosis.diagnose(shape, specs, failed=True)
+    narrow = [_narrow_side(spec, item) for spec, item in zip(specs, found, strict=True)]
+    if not any(side is not None for side in narrow):
+        return None
+    result = shape
+    for spec, side in zip(specs, narrow, strict=True):
+        edges = [spec[0]] if result is shape else geometry.locate(result, spec[0])
+        if len(edges) != 1:
+            raise RuntimeError("an earlier blend changed an edge this one needed")
+        law = surface._law(spec)
+        profile = None
+        if side is not None:
+            profile = across_profile(result, edges[0], side, geometry.largest(spec))
+            if profile is None:
+                return None
+        result = surface.blend_edge(result, edges[0], law, profile)
+    return _guard(result, shape, specs)
+
+
+bridge_across.bridge = True
+bridge_across.recipe = "R3"
+bridge_across.label = "rolled the blend over a narrow face onto what lies past it"
+
+
+def _narrow_side(spec, item):
+    """The face that holds the ball, when the other beside the edge is too narrow.
+
+    ``None`` for an edge that fits, a law, a curved edge, or no face to hold it.
+    """
+    if item.kind not in (diagnosis.CLIFF, diagnosis.SLIVER_CLASS) or len(item.sides) != 2:
+        return None
+    if geometry.is_law(spec) or len(set(geometry.radii(spec))) != 1:
+        return None
+    radius = geometry.largest(spec)
+    short = []
+    for side in item.sides:
+        widths = [w for w in side.widths if w is not None]
+        short.append(bool(widths) and min(widths) < radius * side.setback - 1e-9)
+    if short.count(True) != 1:
+        return None
+    return item.sides[short.index(False)].face
+
+
+def across_profile(shape, edge, holder, radius):
+    """The profile rolling over the narrow face, or ``None`` if it cannot be solved.
+
+    Solved at the edge's middle and moved along it, after checking the
+    solution is the same a tenth of the way in from each end.
+    """
+    import Part
+
+    if not surface.is_flat(shape, edge):
+        return None
+    solutions = [_roll(shape, edge, holder, radius, t) for t in (0.5, 0.1, 0.9)]
+    if any(s is None for s in solutions):
+        return None
+    tangent, path, centre = solutions[0]
+    middle = path[0]
+    for other in solutions[1:]:
+        shift = other[1][0] - middle
+        if (len(other[1]) != len(path)
+                or any((a - b - shift).Length > 1e-6 for a, b in zip(other[1], path, strict=True))
+                or (other[0] - tangent - shift).Length > 1e-6):
+            return None
+    contact = path[-1]
+    towards = (tangent + contact) * 0.5 - centre
+    towards.normalize()
+    bulge = centre + towards * radius
+
+    def profile(point, _normals, _radius, _convex, _section):
+        shift = point - middle
+        corners = [tangent + shift] + [p + shift for p in path]
+        edges = [Part.LineSegment(a, b).toShape()
+                 for a, b in zip(corners[:-1], corners[1:], strict=True)]
+        edges.append(Part.Arc(contact + shift, bulge + shift, tangent + shift).toShape())
+        return Part.Wire(edges)
+    return profile
+
+
+def _roll(shape, edge, holder, radius, t):
+    """Roll the ball along ``holder`` at ``t`` until it clears the part.
+
+    Returns ``(tangent, path, centre)``: where it touches ``holder``; the
+    outline from the edge's point out to where it touches beyond the narrow
+    face; and its centre. ``None`` when the outline is not all straight, or
+    the ball finds no place on ``holder``.
+    """
+    point = edge.valueAt(edge.FirstParameter + (edge.LastParameter - edge.FirstParameter) * t)
+    ring = _outline(shape, edge, point)
+    if ring is None:
+        return None
+    corners, at = ring
+    count = len(corners)
+    normals = [surface._normal(f, point) for f in geometry.adjacent_faces(shape, edge)]
+    hold = surface._normal(holder, point)
+    convex = surface._is_convex(shape, point, normals)
+
+    def on_holder(p):
+        return abs((p - point).dot(hold)) < 1e-6
+
+    step = 1 if on_holder(corners[(at + 1) % count]) else -1
+    if not on_holder(corners[(at + step) % count]):
+        return None
+    along = corners[(at + step) % count] - point
+    width = along.Length
+    along.normalize()
+    side = -hold if convex else hold
+    segments = [(corners[k], corners[(k + 1) % count]) for k in range(count)]
+
+    def clear(s):
+        centre = point + along * s + side * radius
+        return all(_to_segment(centre, a, b)[0] >= radius - 1e-7 for a, b in segments)
+
+    blocked, free = None, None
+    for k in range(_ROLL_STEPS + 1):
+        s = width * k / _ROLL_STEPS
+        if clear(s):
+            free = s
+            break
+        blocked = s
+    if free is None:
+        return None
+    if blocked is not None:
+        for _ in range(60):
+            middle = (blocked + free) / 2
+            blocked, free = (blocked, middle) if clear(middle) else (middle, free)
+    centre = point + along * free + side * radius
+    path = [point]
+    k = at
+    for _ in range(count):
+        a, b = corners[k], corners[(k - step) % count]
+        distance, nearest = _to_segment(centre, a, b)
+        if distance <= radius + 1e-6 and (nearest - point).Length > 1e-9:
+            path.append(nearest)
+            return point + along * free, path, centre
+        path.append(b)
+        k = (k - step) % count
+    return None
+
+
+#: Steps the ball takes along the holding face before closing in by halving.
+_ROLL_STEPS = 400
+
+
+def _outline(shape, edge, point):
+    """The part's outline square to ``edge`` through ``point``: its corners in
+    order and the index of ``point``, or ``None`` if not all of it is straight."""
+    direction = edge.tangentAt(edge.Curve.parameter(point))
+    direction.normalize()
+    for wire in shape.slice(direction, direction.dot(point)):
+        if any(e.Curve.TypeId != "Part::GeomLine" for e in wire.Edges):
+            continue
+        corners = [v.Point for v in wire.OrderedVertexes]
+        for i, corner in enumerate(corners):
+            if corner.distanceToPoint(point) < 1e-6:
+                return corners, i
+    return None
+
+
+def _to_segment(point, a, b):
+    """Distance from ``point`` to the segment ``ab``, and the nearest point on it."""
+    ab = b - a
+    t = max(0.0, min(1.0, (point - a).dot(ab) / ab.dot(ab)))
+    nearest = a + ab * t
+    return (point - nearest).Length, nearest
+
+
+EXACT = (bridge_r1, bridge_r2, bridge_r3, bridge_across)
 
 
 # --- Suggestions: R4 full round, R5 fit radius, R1 partial ---------------------

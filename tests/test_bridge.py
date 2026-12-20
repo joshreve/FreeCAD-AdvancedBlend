@@ -586,3 +586,55 @@ def test_a_boss_root_by_a_hole_leaves_it_open():
     assert result.isValid()
     assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
     assert len(result.Faces) == len(stock.Faces)
+
+
+def test_a_blend_too_big_for_a_chamfer_rolls_over_it_onto_the_top():
+    """The lower edge of a 1 mm chamfer at 4: the ball, held on the side, comes
+    to rest tangent to the top, so the chamfer goes and the result is the
+    unchamfered block's own fillet."""
+    import Part
+
+    shape, specs, result, attempts = _solve("chamfer-lower-edge-oversized")
+    assert result is not None and attempts[-1].name == "bridge_across"
+    block = Part.makeBox(20, 30, 10)
+    edge = [e for e in block.Edges if abs(e.BoundBox.XMin - 20) < 1e-6
+            and abs(e.BoundBox.XMax - 20) < 1e-6 and abs(e.BoundBox.ZMin - 10) < 1e-6]
+    expected = block.makeFillet(4.0, edge)
+    assert result.isValid()
+    assert result.Volume == pytest.approx(expected.Volume, abs=1e-4)
+    assert len(result.Faces) == len(expected.Faces)
+    assert result.cut(shape).Volume < 1e-9
+
+
+def test_a_wall_foot_on_stairs_rolls_over_the_treads_to_a_nose():
+    """At 3, held on the wall, the ball clears the first tread's nose and rests
+    on the second's, (19, 6.3): a centre 3 from both, at x = 20."""
+    import math
+
+    shape, specs, result, attempts = _solve("wall-foot-on-stairs")
+    assert result is not None and attempts[-1].name == "bridge_across"
+    assert result.isValid()
+    assert shape.cut(result).Volume < 1e-9   # concave: only added
+    height = 6.3 + math.sqrt(9 - 1)           # the centre's, and the wall's tangent
+    corners = [(17, height), (17, 6.6), (18, 6.6), (18, 6.3), (19, 6.3)]
+    polygon = 0.5 * abs(sum(x1 * z2 - x2 * z1 for (x1, z1), (x2, z2)
+                            in zip(corners, corners[1:] + corners[:1], strict=True)))
+    chord = math.hypot(19 - 17, 6.3 - height)
+    angle = 2 * math.asin(chord / 6)
+    segment = 4.5 * (angle - math.sin(angle))  # the ball's bulge into it
+    assert result.cut(shape).Volume == pytest.approx(30 * (polygon - segment), rel=1e-6)
+
+
+def test_the_roll_needs_the_same_outline_along_the_edge():
+    """A chamfer along part of the edge only: no one profile, so no roll."""
+    import Part
+
+    from freecad.blend import bridge, geometry
+
+    block = Part.makeBox(20, 30, 10).cut(
+        Part.makeBox(5, 15, 5, Part.Vertex(17, 0, 7).Point))
+    edge = next(e for e in block.Edges if abs(e.BoundBox.XMin - 20) < 1e-6
+                and abs(e.BoundBox.XMax - 20) < 1e-6 and abs(e.BoundBox.ZMin - 7) < 1e-6)
+    holder = next(f for f in geometry.adjacent_faces(block, edge)
+                  if abs(f.BoundBox.XMin - 20) < 1e-6 and abs(f.BoundBox.XMax - 20) < 1e-6)
+    assert bridge.across_profile(block, edge, holder, 4.0) is None
