@@ -60,3 +60,13 @@ def test_stock_chamfers_are_scored_as_stock():
     assert shape.Volume - result.Volume == pytest.approx(10 * 0.5, rel=1e-9)
     assert run._outcome("stock-chamfer", {"detail": None, "faults": []}) == "valid"
     assert run._outcome("stock-chamfer", {"detail": None, "faults": ["x"]}) == "SILENTLY-INVALID"
+
+
+def test_the_tools_checks_on_a_chamfer_are_read_as_such():
+    from corpus import run
+
+    assert run._checks_outcome({"detail": "not expressible"}) == "n/a"
+    assert run._checks_outcome({"detail": None, "refused": True}) == "refused"
+    assert run._checks_outcome({"detail": "failed", "refused": False}) == "no result"
+    assert run._checks_outcome({"detail": None, "refused": False, "accepted": True}) == "accepted"
+    assert run._checks_outcome({"detail": None, "refused": False, "accepted": False}) == "rejected"

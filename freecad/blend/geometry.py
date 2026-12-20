@@ -128,6 +128,31 @@ class Law:
 def is_law(spec):
     return len(spec) == 2 and isinstance(spec[1], Law)
 
+
+class Chamfer:
+    """A chamfer's size, in a spec's radius place: ``(edge, Chamfer(2.0))``.
+
+    ``distance`` is how far it cuts back along each face from the edge. Its
+    section is a straight line where a fillet's is an arc, so it meets each
+    face ``distance`` away whatever the faces' angle, and takes a triangle.
+    """
+
+    def __init__(self, distance):
+        self.distance = float(distance)
+
+    def __repr__(self):
+        return "Chamfer(%r)" % self.distance
+
+    def __eq__(self, other):
+        return isinstance(other, Chamfer) and self.distance == other.distance
+
+    def __hash__(self):
+        return hash(("chamfer", self.distance))
+
+
+def is_chamfer(spec):
+    return len(spec) == 2 and isinstance(spec[1], Chamfer)
+
 #: Edges shorter than this are degenerate (a cone's apex, a sphere's pole).
 DEGENERATE = 1e-7
 
@@ -139,6 +164,8 @@ def radii(spec):
     """``(r1, r2)`` for a spec: its radius at the start and at the end."""
     if is_law(spec):
         return spec[1].at(0.0), spec[1].at(1.0)
+    if is_chamfer(spec):
+        return spec[1].distance, spec[1].distance
     if len(spec) == 2:
         return spec[1], spec[1]
     return spec[1], spec[2]
@@ -288,6 +315,12 @@ def wedge_area(radius, angle):
     """Cross-section a fillet of ``radius`` removes (or adds) in a wedge of ``angle``."""
     half = max(angle, math.radians(2.0)) / 2.0
     return radius * radius * (1.0 / math.tan(half) - (math.pi - 2 * half) / 2.0)
+
+
+def chamfer_area(distance, angle):
+    """Cross-section a chamfer of ``distance`` takes off (or adds to) a wedge of
+    ``angle``: the triangle with two sides ``distance`` along its faces."""
+    return 0.5 * distance * distance * math.sin(angle)
 
 
 def tangent_chain(shape, edge):

@@ -176,3 +176,38 @@ def test_a_point_sharper_than_a_right_angle_is_bounded_as_before():
 
     shape, specs = _case("star-points")
     assert feasibility.check(shape, specs)[0] == []
+
+
+def test_a_chamfer_meets_each_face_its_distance_away():
+    """At the arch's shallow creases a fillet meets each flat a fifth of its
+    radius away; a chamfer, its whole distance: half a flat each, when every
+    crease is chamfered."""
+    import math
+
+    from freecad.blend import feasibility, geometry
+
+    shape, specs = _case("faceted-arch-creases")
+    edges = [spec[0] for spec in specs]
+    width = 2 * 4 * math.sin(math.pi / 16)
+    assert feasibility.max_radius(shape, edges[3], edges, chamfer=True) == pytest.approx(
+        width / 2, rel=1e-6)
+    refusals, _ = feasibility.check(shape, [(e, geometry.Chamfer(1.0)) for e in edges])
+    assert refusals and refusals[0]["reason"].startswith("distance 1.000 exceeds")
+
+
+def test_a_chamfer_runs_on_over_a_shallow_crease():
+    """Stock chamfers a roof's eave at 4, past its 1.6 mm first flat."""
+    from freecad.blend import feasibility, geometry
+
+    shape, specs = _case("roof-eave")
+    chamfers = [(spec[0], geometry.Chamfer(4.0)) for spec in specs]
+    assert feasibility.check(shape, chamfers)[0] == []
+
+
+def test_a_chamfer_spec_reads_as_its_distance():
+    from freecad.blend import geometry
+
+    spec = (None, geometry.Chamfer(2.5))
+    assert geometry.is_chamfer(spec) and not geometry.is_law(spec)
+    assert geometry.radii(spec) == (2.5, 2.5)
+    assert geometry.largest(spec) == geometry.smallest(spec) == 2.5

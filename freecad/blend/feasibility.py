@@ -30,7 +30,7 @@ REFUSE = "refuse"
 WARN = "warn"
 
 
-def _neighbour_bound(shape, edge, others):
+def _neighbour_bound(shape, edge, others, chamfer=False):
     """The tightest bound the edges meeting ``edge`` put on its radius.
 
     A fillet meets each face it joins ``r * cot(a / 2)`` from the edge, ``a``
@@ -58,9 +58,15 @@ def _neighbour_bound(shape, edge, others):
     edge of a smooth chain, which the fillet runs along rather than into; and a
     curved one, along which "how far the fillet reaches" has no simple answer.
     Validation arbitrates those.
+
+    A chamfer (``chamfer=True``) meets each face its distance away whatever
+    their angle, so its reach is 1. It runs on over a shallow crease as a
+    fillet does (stock's chamfers a roof's eave past its first flat). Where
+    two chamfers meet at a corner they take ``d * cot(b / 2)`` of each other,
+    as fillets do: the same offset lines.
     """
     bound = None
-    reach = _reach(shape, edge)
+    reach = 1.0 if chamfer else _reach(shape, edge)
     faces = geometry.adjacent_faces(shape, edge)
     for other in shape.Edges:
         if other.isSame(edge) or geometry.is_degenerate(other):
@@ -194,14 +200,15 @@ def _reach(shape, edge):
     return min(1.0, 1.0 / max(math.tan(angle / 2.0), 1e-9))
 
 
-def max_radius(shape, edge, others=None):
+def max_radius(shape, edge, others=None, chamfer=False):
     """The largest radius this edge can take before a crash becomes likely.
 
     This is the number a user actually needs when a fillet is refused, and the
     one stock FreeCAD never tells them. ``others`` are the edges filleted with
-    it; leave it out for the cautious answer.
+    it; leave it out for the cautious answer. ``chamfer``: the largest
+    distance a chamfer on it can take instead.
     """
-    bound = _neighbour_bound(shape, edge, others)
+    bound = _neighbour_bound(shape, edge, others, chamfer)
     if bound is None:
         # A closed, isolated edge - a circle on a cylinder, say. Fall back to the
         # edge's own extent, which for a closed edge is a meaningful scale.
@@ -210,7 +217,7 @@ def max_radius(shape, edge, others=None):
 
 
 def check(shape, specs):
-    """Screen a list of ``(edge, radius)`` pairs.
+    """Screen a list of ``(edge, radius)`` pairs (or ``(edge, Chamfer(d))``).
 
     Returns ``(refusals, warnings)``. Only ``refusals`` should block a build;
     warnings mean "near the limit, attempt it and let validation decide".
@@ -222,29 +229,31 @@ def check(shape, specs):
     for index, spec in enumerate(specs):
         edge = spec[0]
         radius = geometry.largest(spec)
+        chamfer = geometry.is_chamfer(spec)
+        size = "distance" if chamfer else "radius"
         if geometry.smallest(spec) <= 0:
             refusals.append({
                 "edge": index, "radius": radius, "max": None,
-                "severity": REFUSE, "reason": "radius must be positive",
+                "severity": REFUSE, "reason": "%s must be positive" % size,
             })
             continue
 
-        limit = max_radius(shape, edge, others)
+        limit = max_radius(shape, edge, others, chamfer)
 
         if radius > limit:
             refusals.append({
                 "edge": index, "radius": radius, "max": limit, "severity": REFUSE,
                 "reason": (
-                    "radius %.3f exceeds the %.3f this edge can take, bounded by "
-                    "the edges it meets" % (radius, limit)
+                    "%s %.3f exceeds the %.3f this edge can take, bounded by "
+                    "the edges it meets" % (size, radius, limit)
                 ),
             })
         elif radius > limit * _WARN_FRACTION:
             warnings.append({
                 "edge": index, "radius": radius, "max": limit, "severity": WARN,
                 "reason": (
-                    "radius %.3f is within %.0f%% of this edge's %.3f limit"
-                    % (radius, (1 - _WARN_FRACTION) * 100, limit)
+                    "%s %.3f is within %.0f%% of this edge's %.3f limit"
+                    % (size, radius, (1 - _WARN_FRACTION) * 100, limit)
                 ),
             })
 

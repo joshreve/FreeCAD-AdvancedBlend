@@ -35,22 +35,36 @@ class Verdict:
 
 
 def volume_budget(source, specs):
-    """The most a set of fillets could plausibly change a solid's volume.
+    """The most a set of fillets or chamfers could plausibly change a solid's volume.
 
     Each edge sweeps the cross-section a fillet rounds off its wedge along its
-    length; each end may add a corner patch. Convex edges remove that much,
-    concave ones add it, so this bounds the size of the change, not its sign.
+    length (a chamfer, the triangle it cuts); each end may add a corner patch.
+    Convex edges remove that much, concave ones add it, so this bounds the
+    size of the change, not its sign.
     """
+    import math
+
     total = 0.0
     for spec in specs:
         edge = spec[0]
-        radius = geometry.largest(spec)
+        size = geometry.largest(spec)
         angle = geometry.wedge_angle(source, edge)
-        if angle is None:
-            angle = 0.5  # unknown: assume a sharp wedge, which is generous
-        total += geometry.wedge_area(radius, angle) * (edge.Length + 2 * radius)
-        total += radius ** 3
+        if geometry.is_chamfer(spec):
+            # Unknown: a right angle, where the triangle is largest.
+            section = geometry.chamfer_area(size, math.pi / 2 if angle is None else angle)
+        else:
+            # Unknown: assume a sharp wedge, which is generous.
+            section = geometry.wedge_area(size, 0.5 if angle is None else angle)
+        total += section * (edge.Length + 2 * size)
+        total += size ** 3
     return total
+
+
+def _kind(specs):
+    chamfers = [geometry.is_chamfer(spec) for spec in specs]
+    if all(chamfers):
+        return "chamfers"
+    return "fillets and chamfers" if any(chamfers) else "fillets"
 
 
 def validate(result, source=None, expect_solid=True, specs=None):
@@ -105,8 +119,8 @@ def validate(result, source=None, expect_solid=True, specs=None):
                 metrics["volume_budget"] = budget
                 if change > budget * VOLUME_SLACK + 1e-9:
                     reasons.append(
-                        "volume changed by %.4g, far more than fillets of these "
-                        "radii can (about %.4g at most)" % (change, budget)
+                        "volume changed by %.4g, far more than %s of these "
+                        "sizes can (about %.4g at most)" % (change, _kind(specs), budget)
                     )
             elif before > 0 and volume / before < 0.5:
                 reasons.append(

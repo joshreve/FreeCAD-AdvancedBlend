@@ -87,3 +87,36 @@ def test_null_and_missing_shapes_are_handled():
 
     assert not validate.validate(None)
     assert "nothing" in validate.validate(None).reasons[0]
+
+
+def _long_chamfer():
+    """A 1 mm chamfer along a 100 mm edge, made by OCCT: correct."""
+    import Part
+
+    bar = Part.makeBox(100, 10, 10)
+    edge = next(e for e in bar.Edges if e.Length > 99 and abs(e.BoundBox.ZMin - 10) < 1e-6
+                and abs(e.BoundBox.YMin) < 1e-6)
+    return bar, edge, bar.makeChamfer(1.0, [edge])
+
+
+def test_a_chamfer_is_sized_by_its_triangle():
+    """It takes half a square of its distance along the edge: 50 mm3 here,
+    more than twice what a fillet of 1 could, so a fillet's budget rejects it."""
+    import pytest
+
+    from freecad.blend import geometry, validate
+
+    bar, edge, chamfered = _long_chamfer()
+    assert bar.Volume - chamfered.Volume == pytest.approx(50.0, rel=1e-9)
+    assert validate.validate(chamfered, source=bar, specs=[(edge, geometry.Chamfer(1.0))])
+    verdict = validate.validate(chamfered, source=bar, specs=[(edge, 1.0)])
+    assert not verdict and "fillets" in verdict.reasons[0]
+
+
+def test_a_chamfer_far_past_its_triangle_is_rejected():
+    from freecad.blend import geometry, validate
+
+    bar, edge, _chamfered = _long_chamfer()
+    deeper = bar.makeChamfer(3.0, [edge])     # 450 mm3 where 1 mm was asked
+    verdict = validate.validate(deeper, source=bar, specs=[(edge, geometry.Chamfer(1.0))])
+    assert not verdict and "chamfers" in verdict.reasons[0]

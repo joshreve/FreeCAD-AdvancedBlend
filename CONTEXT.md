@@ -444,8 +444,21 @@ its length is not). Measured, 26.3:
   `faceted-arch-*`, `polygon-uprights`; silently invalid: `box-tiny-radius`,
   `shell-outer`, `pipe-cross`, `sewn-half-cylinders`), the other way on 2
   (`rib-root-meets-plate-edge`, `occt-1701-equal-radius`). 1.1.1 differs
-  on `box-tiny-radius` (valid there). Next: validator and pre-flight for a
-  chamfer's triangle section.
+  on `box-tiny-radius` (valid there).
+- **Chamfers, step 2: validator and pre-flight (2026-12-20).** A chamfer is
+  `(edge, geometry.Chamfer(d))`: radii, largest and smallest read its
+  distance. The validator's budget is its triangle, `d^2 sin(a) / 2`
+  (`geometry.chamfer_area`; a right angle when unknown): a fillet's budget
+  rejects a correct 1 mm chamfer along 100 mm, which takes 50 mm3 where a
+  fillet takes 21. Pre-flight's reach is 1 (it meets each face d away
+  whatever the angle); `_corner_reach` and crossing a shallow crease as for
+  fillets (with crossing turned off it refused `roof-eave`, which stock
+  chamfers correctly). `--chamfer` adds a column, *freecad-blend checks*
+  (worker mode `checks-chamfer`): pre-flight on the chamfer, then the
+  validator on stock's result. Of the 11 stock chamfers the oracle fails
+  (10 on 1.1.1) all are rejected; of the 38 good ones none is refused or
+  rejected; 20 refused up front, all where stock fails or is invalid. The
+  run fails if any of those three counts is not 0.
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as

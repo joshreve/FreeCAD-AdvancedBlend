@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Shreve
 """Score one case in one process, so that a crash costs only that case.
 
-    python -I corpus/worker.py <case> stock|ours|stock-chamfer
+    python -I corpus/worker.py <case> stock|ours|stock-chamfer|checks-chamfer
 
 Prints one line, ``RESULT <json>``. ``run.py`` drives this.
 """
@@ -97,6 +97,26 @@ def _treatment(detail):
     return ""
 
 
+def checks_chamfer(shape, specs):
+    """This tool's checks on a chamfer, before it makes them: would pre-flight
+    refuse it, and does the validator pass stock's ``Part::Chamfer``?"""
+    from freecad.blend import feasibility, geometry, validate
+
+    if any(geometry.is_law(spec) for spec in specs):
+        return {"detail": "not expressible"}
+    chamfers = [(spec[0], geometry.Chamfer(geometry.largest(spec))) for spec in specs]
+    refusals, _warnings = feasibility.check(shape, chamfers)
+    result, failed = stock(shape, specs, "Chamfer")
+    out = {"refused": bool(refusals), "detail": failed}
+    if refusals:
+        out["refusal"] = refusals[0]["reason"]
+    if result is not None:
+        verdict = validate.validate(result, source=shape, specs=chamfers)
+        out["accepted"] = verdict.ok
+        out["reasons"] = verdict.reasons
+    return out
+
+
 def main(name, mode):
     # FreeCAD first: its start-up resets modules imported before it.
     import FreeCAD  # noqa: F401, I001
@@ -105,6 +125,9 @@ def main(name, mode):
     from corpus import cases, oracle
 
     shape, specs, _note = cases.build(name)
+    if mode == "checks-chamfer":
+        print("RESULT " + json.dumps(checks_chamfer(shape, specs)), flush=True)
+        return
     if mode == "stock-chamfer":
         result, detail = stock(shape, specs, "Chamfer")
     else:

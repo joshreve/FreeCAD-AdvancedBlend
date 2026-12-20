@@ -56,7 +56,7 @@ def is_risky(shape, specs):
 
     others = [spec[0] for spec in specs]
     for spec in specs:
-        limit = feasibility.max_radius(shape, spec[0], others)
+        limit = feasibility.max_radius(shape, spec[0], others, geometry.is_chamfer(spec))
         if limit and geometry.largest(spec) > RISKY * limit:
             return True
     return False

@@ -52,6 +52,9 @@ def score(name, mode):
     for line in proc.stdout.splitlines():
         if line.startswith("RESULT "):
             result = json.loads(line[len("RESULT "):])
+            if mode == "checks-chamfer":
+                result["outcome"] = _checks_outcome(result)
+                return result
             result["outcome"] = _outcome(mode, result)
             if mode == "ours":
                 result["outcome"] = _judge_treatment(name, result)
@@ -78,6 +81,18 @@ def _outcome(mode, result):
     if result["faults"]:
         return "SILENTLY-INVALID" if mode == "stock" else "RETURNED-INVALID"
     return "valid" if mode == "stock" else "valid (%s)" % detail
+
+
+def _checks_outcome(result):
+    """What this tool's checks make of a chamfer: refused up front, or stock's
+    result accepted or rejected by the validator."""
+    if result["detail"] == "not expressible":
+        return "n/a"
+    if result.get("refused"):
+        return "refused"
+    if "accepted" not in result:
+        return "no result"
+    return "accepted" if result["accepted"] else "rejected"
 
 
 def _judge_treatment(name, result):
@@ -191,17 +206,26 @@ def write(rows, totals, seconds):
 
 def run_chamfers(names, jobs=None):
     jobs = jobs or max(2, (os.cpu_count() or 4) // 2)
-    work = [(n, m) for n in names for m in ("stock", "stock-chamfer")]
+    modes = ("stock", "stock-chamfer", "checks-chamfer")
+    work = [(n, m) for n in names for m in modes]
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         results = dict(zip(work, pool.map(lambda w: score(*w), work), strict=True))
-    return [(n, results[(n, "stock")], results[(n, "stock-chamfer")]) for n in names]
+    return [(n,) + tuple(results[(n, m)] for m in modes) for n in names]
 
 
 def chamfer_summary(rows):
-    """How stock's chamfers fare, and where they part from its fillets."""
+    """How stock's chamfers fare, where they part from its fillets, and what
+    this tool's checks make of them."""
     def count(test):
-        return sum(1 for _name, fillet, chamfer in rows
+        return sum(1 for _name, fillet, chamfer, _checks in rows
                    if test(fillet["outcome"], chamfer["outcome"]))
+
+    def judged(test):
+        return sum(1 for _name, _fillet, chamfer, checks in rows
+                   if test(chamfer["outcome"], checks["outcome"]))
+
+    def bad(chamfer):
+        return chamfer in ("SILENTLY-INVALID", CRASH)
 
     return {
         "cases": len(rows),
@@ -212,18 +236,27 @@ def chamfer_summary(rows):
         "not expressible (a law)": count(lambda f, c: c == "n/a"),
         "fillet valid, chamfer not": count(lambda f, c: f == "valid" and c != "valid"),
         "chamfer valid, fillet not": count(lambda f, c: c == "valid" and f != "valid"),
-        "worker errors": count(lambda f, c: ERROR in (f, c)),
+        "bad stock chamfers caught (refused or rejected)": judged(
+            lambda c, k: bad(c) and k in ("refused", "rejected")),
+        "bad stock chamfers accepted": judged(lambda c, k: bad(c) and k == "accepted"),
+        "good stock chamfers refused up front": judged(
+            lambda c, k: c == "valid" and k == "refused"),
+        "good stock chamfers rejected": judged(lambda c, k: c == "valid" and k == "rejected"),
+        "worker errors": sum(1 for row in rows
+                             if any(r["outcome"] == ERROR for r in row[1:])),
     }
 
 
 def chamfer_table(rows):
     width = max(len(r[0]) for r in rows)
     lines = [
-        "%-*s  %-18s  %s" % (width, "case", "stock fillet", "stock chamfer"),
-        "%-*s  %-18s  %s" % (width, "-" * width, "-" * 18, "-" * 18),
+        "%-*s  %-18s  %-18s  %s" % (width, "case", "stock fillet", "stock chamfer",
+                                    "freecad-blend checks"),
+        "%-*s  %-18s  %-18s  %s" % (width, "-" * width, "-" * 18, "-" * 18, "-" * 20),
     ]
-    for name, fillet, chamfer in rows:
-        lines.append("%-*s  %-18s  %s" % (width, name, fillet["outcome"], chamfer["outcome"]))
+    for name, fillet, chamfer, checks in rows:
+        lines.append("%-*s  %-18s  %-18s  %s" % (width, name, fillet["outcome"],
+                                                 chamfer["outcome"], checks["outcome"]))
     return lines
 
 
@@ -236,7 +269,8 @@ def write_chamfers(rows, totals, seconds):
         "Every case as a stock `Part::Chamfer`, its distance the case's radius,",
         "beside a stock `Part::Fillet` of the same edges; both judged by",
         "`corpus/oracle.py`. The baseline for chamfers: this tool does not make",
-        "them yet.",
+        "them yet. *freecad-blend checks* is what its pre-flight and validator",
+        "make of each: refused up front, or stock's result accepted or rejected.",
         "",
         "| | |", "|---|---|",
     ]
@@ -256,14 +290,20 @@ def main_chamfers(names, argv):
     print()
     for key, value in totals.items():
         print("%-30s %d" % (key, value))
-    for name, fillet, chamfer in rows:
+    for name, fillet, chamfer, checks in rows:
         for label, result in (("fillet", fillet), ("chamfer", chamfer)):
             if result.get("faults") or result["outcome"] in (CRASH, ERROR):
                 print("  %s / %s: %s" % (
                     name, label, "; ".join(result.get("faults") or [result.get("error", "")])))
+        if checks["outcome"] == "rejected" or checks["outcome"] == ERROR:
+            print("  %s / checks: %s" % (
+                name, "; ".join(checks.get("reasons") or [checks.get("error", "")])))
     if "--write" in argv:
         write_chamfers(rows, totals, seconds)
-    return 1 if totals["worker errors"] else 0
+    failed = (totals["worker errors"] or totals["bad stock chamfers accepted"]
+              or totals["good stock chamfers refused up front"]
+              or totals["good stock chamfers rejected"])
+    return 1 if failed else 0
 
 
 def main(argv):
