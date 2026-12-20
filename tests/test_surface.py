@@ -613,7 +613,7 @@ def test_an_edge_running_on_into_a_round_takes_the_run_as_occt_does(case):
 def test_a_convex_edge_does_not_run_on_into_a_concave_one():
     """Against a taller boss its front face is tangent to, the top edge meets
     the boss's root arc smoothly, but that is concave: the blend ends there
-    (square; OCCT's own result is invalid)."""
+    (OCCT's own result is invalid)."""
     from freecad.blend import strategies, surface
     from freecad.blend.geometry import Law
 
@@ -621,6 +621,43 @@ def test_a_convex_edge_does_not_run_on_into_a_concave_one():
     assert len(surface.runs_on(shape, [(edge, 1.0)])) == 1
     result, _attempts = strategies.solve(shape, [(edge, Law([(0, 1.0)]))])
     assert result is not None and result.isValid()
+
+
+@pytest.mark.parametrize("law, section", [
+    ([(0, 1.0)], "circular"), ([(0, 2.0)], "circular"), ([(0, 0.7), (1, 1.2)], "circular"),
+    ([(0, 1.0)], "g2")])
+def test_a_blend_ending_on_a_tangent_wall_leaves_the_boss_whole(law, section):
+    """Square, the wedge ran on into the taller boss its face is tangent to
+    and notched it (0.28 mm3 at 1 mm), and the validator passed it. Now what
+    lies behind the boss's surface is kept: nothing is taken from the boss,
+    and a radius takes OCCT's volume with OCCT's face count, where OCCT's
+    own solid is invalid."""
+    import Part
+
+    import FreeCAD
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    shape, edge = _upright("tall-boss")
+    assert len(surface._tangent_walls(shape, edge)) == 1
+    result = surface.surface_built(shape, [(edge, Law(law, section))])
+    assert validate.validate(result, shape).ok
+    boss = Part.makeCylinder(5, 14, FreeCAD.Vector(20, 5, 0))
+    assert shape.cut(result).common(boss).Volume < 1e-6
+    if section == "circular" and len(law) == 1:
+        stock = shape.makeFillet(law[0][1], [edge])
+        assert not stock.isValid()
+        assert result.Volume == pytest.approx(stock.Volume, abs=1e-3)
+        assert len(result.Faces) == len(stock.Faces)
+
+
+def test_a_wall_the_edge_runs_on_along_is_not_a_tangent_wall():
+    """At a rounded upright the edge runs on into the round: no wall to keep
+    behind (the round's cylinder holds block material the blend must cut)."""
+    from freecad.blend import surface
+
+    shape, edge = _upright("rounded")
+    assert surface._tangent_walls(shape, edge) == []
 
 
 def test_a_run_asked_for_at_different_sizes_where_it_joins_says_so():

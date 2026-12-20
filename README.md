@@ -65,15 +65,15 @@ change against a baseline rather than a claim:
 python -I corpus/run.py
 ```
 
-93 cases, including upstream reports' own models and 32 requests that do
+94 cases, including upstream reports' own models and 32 requests that do
 not fit as asked. Each is run twice, as a
 stock `Part::Fillet` and through this tool, each in its own process, and both
 are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
 
 | | |
 |---|---|
-| stock results that are silently invalid | 13 |
-| of those, caught by this tool (refused, or built right) | 13 |
+| stock results that are silently invalid | 14 |
+| of those, caught by this tool (refused, or built right) | 14 |
 | stock crashes in the kernel (#1822; #1808 too on 1.1.1) | 1 (2 on 1.1.1) |
 | ... crashes here | 0 |
 | cases stock builds correctly that this refuses | 0 |

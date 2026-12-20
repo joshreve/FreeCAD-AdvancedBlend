@@ -162,24 +162,38 @@ def runs_on(shape, specs):
         spec = frontier.pop()
         edge = spec[0]
         for vertex in edge.Vertexes:
-            for other in shape.ancestorsOfType(vertex, type(edge)):
-                if other.isSame(edge) or geometry.is_degenerate(other) \
-                        or any(other.isSame(s[0]) for s in out):
-                    continue
-                if not smooth_join(edge, other) or len(geometry.adjacent_faces(shape, other)) != 2:
-                    continue
-                try:
-                    turns = [_convexity(shape, e, geometry.adjacent_faces(shape, e))
-                             for e in (edge, other)]
-                except RuntimeError:
-                    continue
-                if turns[0] != turns[1]:
+            for other in _runs_into(shape, edge, vertex):
+                if any(other.isSame(s[0]) for s in out):
                     continue
                 size = _size_at(spec, vertex.Point)
                 added = ((other, geometry.Law([(0.0, size)], spec[1].section))
                          if geometry.is_law(spec) else (other, size))
                 out.append(added)
                 frontier.append(added)
+    return out
+
+
+def _runs_into(shape, edge, vertex):
+    """The edges ``edge`` runs on into at ``vertex``: tangent there, between
+    two faces, and turning the same way (``runs_on``)."""
+    candidates = [other for other in shape.ancestorsOfType(vertex, type(edge))
+                  if not other.isSame(edge) and not geometry.is_degenerate(other)
+                  and smooth_join(edge, other)
+                  and len(geometry.adjacent_faces(shape, other)) == 2]
+    faces = geometry.adjacent_faces(shape, edge)
+    if not candidates or len(faces) != 2:
+        return []
+    try:
+        turn = _convexity(shape, edge, faces)
+    except RuntimeError:
+        return []
+    out = []
+    for other in candidates:
+        try:
+            if _convexity(shape, other, geometry.adjacent_faces(shape, other)) == turn:
+                out.append(other)
+        except RuntimeError:
+            continue
     return out
 
 
@@ -354,8 +368,73 @@ def blend_edge(shape, edge, law, profile=None):
             pass  # cut, square, as an end with no wall to reach is
     built = wedge(shape, edge, law, profile)
     name_from_edge(built.solid, shape, edge)
-    result = shape.cut(built.solid) if built.convex else shape.fuse(built.solid)
-    return result.copy().removeSplitter()  # on a copy: see _sew
+    if not built.convex:
+        return shape.fuse(built.solid).copy().removeSplitter()  # on a copy: see _sew
+    walls = _tangent_walls(shape, edge)
+    solid = built.solid
+    for face, point in walls:
+        behind = _behind(face, point, solid, edge)
+        if behind is not None:
+            solid = solid.cut(behind)
+    result = shape.cut(solid).copy().removeSplitter()
+    if walls:
+        _cover_tolerances(result)
+    return result
+
+
+def _tangent_walls(shape, edge):
+    """The walls an end of ``edge`` meets running nearly along it (a boss its
+    face is tangent to, taller than the edge), where the edge has no run to
+    carry on into, as ``(face, point)`` pairs. Cut square, the wedge ran on into
+    the boss and notched it: 0.28 mm3 at a 1 mm round (measured), which the
+    validator passed. OCCT's own part is invalid there."""
+    faces = geometry.adjacent_faces(shape, edge)
+    out = []
+    for vertex in edge.Vertexes:
+        if _runs_into(shape, edge, vertex):
+            continue
+        point = vertex.Point
+        tangent = edge.tangentAt(edge.Curve.parameter(point))
+        for face in shape.ancestorsOfType(vertex, type(faces[0])):
+            if any(face.isSame(f) for f in faces):
+                continue
+            if _Wall([face], point, tangent).facing < FACING:
+                out.append((face, point))
+    return out
+
+
+def _behind(face, point, solid, edge):
+    """What lies behind ``face``'s surface (in the material, by the face's
+    outward normal), as deep as the wedge ``solid`` reaches from ``edge`` and
+    over its span: the surface thickened. The whole surface, not the face: a
+    boss's face starts where the part's other faces end (at the top of the
+    block it stands on), and the notch was below that. ``None`` where the
+    surface cannot be thickened so far (a boss narrower than the reach)."""
+    import Part
+
+    surface = face.Surface
+    reach = 1.5 * max(edge.distToShape(Part.Vertex(x.Point))[0] for x in solid.Vertexes)
+    bounds = surface.bounds()
+    params = [surface.parameter(x.Point) for x in solid.Vertexes]
+    span = []
+    for k, periodic in ((0, surface.isUPeriodic()), (1, surface.isVPeriodic())):
+        if periodic:
+            span.append((bounds[2 * k], bounds[2 * k + 1]))
+            continue
+        found = [p[k] for p in params]
+        span.append((max(min(found) - reach, bounds[2 * k]),
+                     min(max(found) + reach, bounds[2 * k + 1])))
+    u, v = surface.parameter(point)
+    outward = 1.0 if face.normalAt(u, v).dot(surface.normal(u, v)) > 0 else -1.0
+    patch = surface.toShape(span[0][0], span[0][1], span[1][0], span[1][1])
+    for depth in (reach, reach / 2):
+        try:
+            behind = patch.makeOffsetShape(-outward * depth, 1e-7, fill=True)
+        except Exception:  # noqa: BLE001 - OCCT's offset, not done
+            continue
+        if behind.isValid() and behind.Volume > 0:
+            return behind
+    return None
 
 
 #: How near the faces beside the edge a blend face's edge must lie to be one

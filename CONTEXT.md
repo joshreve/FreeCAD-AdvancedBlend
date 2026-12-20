@@ -398,8 +398,16 @@ its length is not). Measured, 26.3:
   with the reason. Against OCCT: the point, its volume and face count; the
   rounded upright (convex, concave) and the round end, its volume and face
   count, laws and G2 with its face count. Still square: a dent of three on
-  a convex edge, and a wall tangent to the edge with nothing to run on into
-  (OCCT's own part is invalid there).
+  a convex edge. A wall tangent to the edge with nothing to run on into (a
+  boss taller than the block, its front face tangent to it) stays square
+  too, but the wedge is kept out of what lies behind the wall's surface
+  (`surface._tangent_walls`, `_behind`: the whole surface, thickened into
+  the material by 1.5 times the wedge's reach; the boss's face starts at
+  the block's top, and the notch was below it). Square, it notched the
+  boss (0.28 mm3 at 1 mm) and the validator passed it. Now OCCT's volume
+  and face count, where OCCT's solid is invalid (corpus
+  `top-into-a-tangent-boss`); the blend-boss edge's curves part by more
+  than its tolerance, so `_cover_tolerances` widens it (to 1e-5).
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as

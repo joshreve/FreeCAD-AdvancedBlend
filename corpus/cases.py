@@ -283,6 +283,14 @@ def _rounded_upright():
                                 and e.BoundBox.YMax < 1e-6])
 
 
+def _tangent_boss():
+    """A block with a taller round boss at its x=20 end, its front face
+    tangent to the boss."""
+    import Part
+    shape = Part.makeBox(20, 10, 8).fuse(Part.makeCylinder(5, 14, _v(20, 5, 0)))
+    return shape.removeSplitter()
+
+
 def _three_walled_point(x=22):
     """A block whose x=20 end comes to a three-faced point at its top front
     corner (``x`` below 20: a three-faced dent)."""
@@ -736,6 +744,10 @@ CASES = [
     Case("law-into-a-rounded-upright", _rounded_upright,
          lambda s: [e for e in _along(0, 8)(s) if e.Length > 10], _law([(0, 0.8), (1, 1.2)]),
          "A ramp along an edge running on into a rounded upright: takes the run, as OCCT does."),
+    Case("top-into-a-tangent-boss", _tangent_boss,
+         lambda s: [e for e in _along(0, 8)(s) if e.Length > 10], 1.0,
+         "A top edge ending on a taller boss its front face is tangent to: kept "
+         "behind the boss, which a square end notched."),
     Case("g2-on-a-three-walled-point", _three_walled_point,
          lambda s: [e for e in _along(0, 8)(s) if e.Length > 15], _law([(0, 1.0)], "g2"),
          "A G2 section ending where three walls meet, at a point: trimmed at all three."),

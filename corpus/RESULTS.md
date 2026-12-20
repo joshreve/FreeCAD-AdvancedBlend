@@ -1,17 +1,17 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 70 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 112 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
 | | |
 |---|---|
-| cases | 93 |
-| stock silently invalid | 13 |
+| cases | 94 |
+| stock silently invalid | 14 |
 | stock crashed | 1 |
 | stock failed loudly | 19 |
 | bad stock results caught | 10 |
-| bad stock results rescued | 4 |
+| bad stock results rescued | 5 |
 | stock failures rescued | 7 |
 | beyond stock, built | 16 |
 | beyond stock, refused | 2 |
@@ -94,6 +94,7 @@ law-at-leaning-walls               n/a                 valid (surface_built)
 law-into-a-boss                    n/a                 valid (surface_built)
 g2-corner-into-a-boss              n/a                 valid (surface_built)
 law-into-a-rounded-upright         n/a                 valid (surface_built)
+top-into-a-tangent-boss            SILENTLY-INVALID    valid (surface_built)
 g2-on-a-three-walled-point         n/a                 valid (surface_built)
 law-into-a-three-walled-dent       n/a                 valid (surface_built)
 g2-boss-root                       n/a                 valid (surface_built)
