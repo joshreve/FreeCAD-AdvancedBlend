@@ -63,7 +63,9 @@ def decode_specs(shape, edges, radii, laws):
     for i, (r1, r2), law in zip(edges, radii, laws, strict=True):
         if law is not None and law[0] == "chamfer":
             first = FreeCAD.Vector(*law[3]) if law[3] is not None else None
-            specs.append((all_edges[i], Chamfer(law[1], law[2], first)))
+            points = law[4] if len(law) > 4 else None
+            specs.append((all_edges[i], Chamfer(law[1], law[2], first,
+                                                Law(points) if points else None)))
         elif law is not None:
             specs.append((all_edges[i], Law(law[0], law[1])))
         else:
@@ -91,7 +93,8 @@ def _law(spec):
     if geometry.is_chamfer(spec):
         first = spec[1].first
         return ["chamfer", spec[1].distance, spec[1].other,
-                None if first is None else [first.x, first.y, first.z]]
+                None if first is None else [first.x, first.y, first.z],
+                spec[1].law.points if spec[1].law else None]
     return None
 
 

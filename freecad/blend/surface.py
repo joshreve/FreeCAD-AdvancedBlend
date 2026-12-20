@@ -112,6 +112,8 @@ def applicable(shape, specs, curved=True):
                         _law(a).section != _law(b).section:
                     return ("edges running on into each other are asked for at "
                             "different sizes (or sections) where they meet")
+    if meeting and any(geometry.is_chamfer(s) for s in specs):
+        return _chamfer_corners(shape, meeting)
     if meeting:
         if any(not is_flat(shape, s[0]) for pair in meeting for s in pair):
             return ("blended edges meet where a corner patch cannot go: "
@@ -122,6 +124,30 @@ def applicable(shape, specs, curved=True):
             corner.plan(shape, specs, _profile)
         except corner.NotPatchable as exc:
             return "blended edges meet where a corner patch cannot go: %s" % exc
+    return None
+
+
+def _chamfer_corners(shape, meeting):
+    """Why chamfers meeting at corners cannot be cut together, or ``None``.
+
+    A chamfer is flat across, so where convex ones meet, the union of their
+    wedges, each running the whole edge, cuts the mitre exactly: no patch.
+    Straight edges between flat faces, square at their ends, so that each
+    wedge stops on the faces the other chamfers cross.
+    """
+    edges = []
+    for pair in meeting:
+        for spec in pair:
+            if not any(spec[0].isSame(e) for e in edges):
+                edges.append(spec[0])
+    for edge in edges:
+        if not is_flat(shape, edge):
+            return "chamfers meet at a corner where an edge is not straight between flat faces"
+        faces = geometry.adjacent_faces(shape, edge)
+        if not _convexity(shape, edge, faces):
+            return "chamfers meet at a corner of an inside edge"
+        if _reaching_ends(shape, edge, (0.0, 1.0)) is not None:
+            return "chamfers meet at a corner where an edge ends on a leaning wall"
     return None
 
 
@@ -166,9 +192,14 @@ def runs_on(shape, specs):
                 if any(other.isSame(s[0]) for s in out):
                     continue
                 if geometry.is_chamfer(spec):
-                    # The same chamfer on: its ``first`` point still tells
-                    # the faces apart, the run's faces being the same ones.
-                    out.append((other, spec[1]))
+                    # The same chamfer on, at its size there: its ``first``
+                    # point still tells the faces apart, the run's faces
+                    # being the same ones.
+                    chamfer = spec[1]
+                    if chamfer.law is not None:
+                        size = _size_at(spec, vertex.Point)
+                        chamfer = geometry.Chamfer(size, size * chamfer.ratio, chamfer.first)
+                    out.append((other, chamfer))
                     frontier.append(out[-1])
                     continue
                 size = _size_at(spec, vertex.Point)
@@ -218,6 +249,7 @@ def _edge_scope(shape, spec, curved):
     if _plane_of(edge) is None:
         return "does not lie in a plane"
     law = _law(spec)
+    profile = profile_for(shape, spec)
     if edge.isClosed() and edge.tangentAt(edge.FirstParameter).getAngle(
             edge.tangentAt(edge.LastParameter)) > geometry.TANGENT_ANGLE:
         return "meets itself at a corner"
@@ -229,7 +261,7 @@ def _edge_scope(shape, spec, curved):
         for t in CHECKS:
             point = point_at(edge, t)
             normals = [_normal(face, point) for face in faces]
-            wire = _profile(point, normals, law.largest, convex, law.section)
+            wire = profile(point, normals, law.largest, convex, law.section)
             if _stray(wire, point, faces) > STRAIGHT_ACROSS:
                 return "runs between faces that curve across it"
     except RuntimeError as exc:
@@ -273,11 +305,16 @@ def surface_built(shape, specs):
     """
     reason = applicable(shape, specs)
     if reason is not None:
-        if any(geometry.is_law(spec) for spec in specs):
+        if any(geometry.is_law(spec) or _varies(spec) for spec in specs):
             raise NotApplicable("surface-built blends need " + _scope(reason))
         return None
     if any(_over_a_hole(shape, spec) for spec in specs):
+        if any(_varies(spec) for spec in specs):
+            raise NotApplicable("a concave chamfer over a hole's mouth would put a lid "
+                                "on it; there is no bridge for chamfers yet")
         return None  # R1's: suppressed, blended, and the hole cut through it
+    if any(geometry.is_chamfer(spec) for spec in specs):
+        return _chamfers_built(shape, specs)
     from freecad.blend import corner
 
     corners = corner.plan(shape, specs, _profile)
@@ -298,6 +335,128 @@ def surface_built(shape, specs):
 surface_built.builds_laws = True
 
 
+def _varies(spec):
+    return geometry.is_chamfer(spec) and spec[1].law is not None
+
+
+def _chamfers_built(shape, specs):
+    """Chamfers from their cross-sections, a triangle each.
+
+    Meeting at corners, every wedge is made on the part as it is and their
+    union cut at once (``_chamfer_corners``). Apart, one after another, as
+    fillets are: cut in, or sewn in on a curved edge, trimmed at leaning walls.
+    """
+    if any(not geometry.is_chamfer(spec) for spec in specs):
+        raise NotApplicable("fillets and chamfers are not built together")
+    for i, spec in enumerate(specs):
+        reason = chamfer_overflow(shape, spec, specs)
+        if reason is not None:
+            if _varies(spec):
+                raise NotApplicable("edge %d's chamfer %s" % (i + 1, reason))
+            return None
+    meeting = any(geometry.shares_vertex(a[0], b[0]) and not smooth_join(a[0], b[0])
+                  for i, a in enumerate(specs) for b in specs[i + 1:])
+    if meeting:
+        solids = []
+        for spec in specs:
+            built = wedge(shape, spec[0], _law(spec), profile_for(shape, spec))
+            name_from_edge(built.solid, shape, spec[0])
+            solids.append(built.solid)
+        tool = solids[0] if len(solids) == 1 else solids[0].fuse(solids[1:])
+        return shape.cut(tool).copy().removeSplitter()
+    result = shape
+    for spec in specs:
+        edges = geometry.locate(result, spec[0]) if result is not shape else [spec[0]]
+        if len(edges) != 1:
+            raise RuntimeError("an earlier chamfer changed an edge this one needed")
+        moved = (edges[0], spec[1])
+        result = blend_edge(result, edges[0], _law(moved), profile_for(result, moved))
+    return result
+
+
+#: What a chamfer may not run into: off its face at a sharp edge, across a
+#: sliver, or into another chamfer's (``diagnosis``'s D2, D5 and D3). A hole
+#: or boss in the face (D4) it cuts through, as a cut would; a smooth edge
+#: (D1) it runs on over.
+OFF_THE_FACE = ("D2", "D5", "D3")
+
+
+def chamfer_overflow(shape, spec, specs):
+    """Why a chamfer does not fit as asked, or ``None``. Its distance on each
+    face, at stations along the edge, against the room the diagnosis walks
+    there; another chamfer coming the other way takes its share. Built
+    regardless, the flat would run on past the face's end: a valid solid,
+    and not the chamfer asked for (a flat right across is a suggestion's
+    to offer). ``None`` too where the diagnosis cannot measure the edge."""
+    from freecad.blend import diagnosis
+
+    edge, chamfer = spec
+    faces = geometry.adjacent_faces(shape, edge)
+    if len(faces) != 2 or not diagnosis.measurable(shape, edge):
+        return None
+    shares = (1.0, chamfer.ratio)
+    if geometry.first_index(shape, edge, chamfer) == 1:
+        shares = (chamfer.ratio, 1.0)
+    found = diagnosis.diagnose_edge(shape, (edge, geometry.largest(spec)),
+                                    [(s[0], geometry.largest(s)) for s in specs])
+    for side in found.sides:
+        share = shares[0] if side.face.isSame(faces[0]) else shares[1]
+        for i, t in enumerate(found.stations):
+            width, kind, blocker = side.widths[i], side.kinds[i], side.blockers[i]
+            if width is None or kind not in OFF_THE_FACE:
+                continue
+            need = _law(spec).at(t) * share
+            room = width
+            other = next((s for s in specs if blocker is not None
+                          and s[0].isSame(blocker) and not s[0].isSame(edge)), None)
+            if other is not None:  # it comes the other way: in proportion
+                theirs = geometry.largest(other)
+                room = width * need / (need + theirs) if need + theirs > 0 else width / 2
+            if need > room - 1e-9:
+                return ("%s: %.3f is asked where there is %.3f"
+                        % (diagnosis.NAMES[kind], need, room))
+    return None
+
+
+def profile_for(shape, spec):
+    """The cross-section maker for ``spec`` on ``shape``: the rolling ball's
+    (or G2), or a chamfer's triangle with its distances on their faces."""
+    if not geometry.is_chamfer(spec):
+        return _profile
+    chamfer = spec[1]
+    shares = (1.0, chamfer.ratio)
+    if geometry.first_index(shape, spec[0], chamfer) == 1:
+        shares = (chamfer.ratio, 1.0)
+    return chamfer_profile(shares)
+
+
+def chamfer_profile(shares):
+    """A chamfer's cross-section: from the edge's point along each face, its
+    distance (``radius`` times that face's share) away, straight back across.
+    The sides come first, face by face, as the rolling ball's do."""
+    def profile(point, normals, radius, convex, section):
+        import Part
+
+        n1, n2 = normals
+        bisector = n1 + n2
+        bisector.normalize()
+        wedge = math.pi - n1.getAngle(n2)
+        if wedge <= 1e-6 or wedge >= math.pi - 1e-6:
+            raise RuntimeError("the faces meet flat or folded back; there is no corner to cut")
+        side = -1.0 if convex else 1.0
+        centre = point + bisector * (side / math.sin(wedge / 2.0))
+        points = []
+        for normal, share in zip((n1, n2), shares, strict=True):
+            along = centre - normal * side - point  # along the face, away from the edge
+            along.normalize()
+            points.append(point + along * (radius * share))
+        t1, t2 = points
+        return Part.Wire([Part.LineSegment(t1, point).toShape(),
+                          Part.LineSegment(point, t2).toShape(),
+                          Part.LineSegment(t2, t1).toShape()])
+    return profile
+
+
 def _over_a_hole(shape, spec):
     """Would this concave blend lie over a hole's mouth?
 
@@ -310,6 +469,9 @@ def _over_a_hole(shape, spec):
     from freecad.blend import diagnosis
 
     edge = spec[0]
+    if geometry.is_chamfer(spec):
+        # The diagnosis rolls a ball: one reaching as far along the faces.
+        spec = (edge, geometry.largest(spec))
     faces = geometry.adjacent_faces(shape, edge)
     if len(faces) != 2:
         return False
@@ -338,6 +500,10 @@ def _scope(reason):
 def _law(spec):
     if geometry.is_law(spec):
         return spec[1]
+    if geometry.is_chamfer(spec):  # its first distance; the profile scales the other
+        chamfer = spec[1]
+        return chamfer.law if chamfer.law is not None else geometry.Law(
+            [(0.0, chamfer.distance), (1.0, chamfer.distance)])
     r1, r2 = geometry.radii(spec)
     return geometry.Law([(0.0, r1), (1.0, r2)])
 

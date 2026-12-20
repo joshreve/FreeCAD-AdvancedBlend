@@ -483,6 +483,32 @@ its length is not). Measured, 26.3:
   (each case's edges as chamfers, in the worker): valid wherever stock's is
   (38 on 26.3, 39 on 1.1.1), never one of stock's invalid ones; 19 refused
   up front, all where stock fails.
+- **Chamfers, step 4: the surface builder (2026-12-20).** A chamfer's
+  cross-section is a triangle: from the edge's point along each face its
+  distance, straight back across (`surface.chamfer_profile`; the direction
+  along a face from the rolling ball's construction at radius 1). Everything
+  after the profile is the fillets': lofted on straight edges, swept on
+  curved ones, sewn in, trimmed at leaning walls. `Chamfer.law` varies the
+  first distance along the edge, the other keeping its ratio (so an angle
+  stays an angle); OCCT has no varying chamfer, so only `surface_built`
+  takes one. Constant, it is tried after OCCT's, as for fillets. Exact
+  against stock's: an equal and a 3 x 1 box edge, a cylinder's rim (volume
+  to 1e-9; the rim's cone in two pieces, swept in two halves). Meeting at
+  corners: every wedge on the part as it is, their union cut once, which is
+  exact for flat chamfers (no patch); flat faces, convex, square ends only.
+  Three at a corner give a mitre to a point, stock a small triangle (1/12
+  d^3 less on a box). Guard (`chamfer_overflow`): the diagnosis's walk into
+  each face, against the distance on that face; refused where the room ends
+  at a cliff, a sliver or another chamfer (D2, D5, D3), allowed through a
+  hole or boss (D4). Without it the corpus gained 13 "valid" chamfers, among
+  them a shell's rim cut right through its wall and a boss root's chamfer
+  over the boss's top, valid solids the validator passes but not the chamfer
+  asked for; with it 7 (6 on 1.1.1), each checked against its triangle's
+  volume. A concave chamfer over a hole's mouth (`hole-by-a-wall-foot`)
+  would put a lid on it: `_over_a_hole` is asked first, with the ball that
+  reaches as far. Not yet: smooth runs (stock fails, and edge by edge fails
+  at the joins), concave or curved corners, crossing a shallow crease
+  (issue #31).
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as

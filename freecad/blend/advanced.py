@@ -64,10 +64,12 @@ def write_chamfers(obj, shape, chamfers, edges, angles=None):
     its angle), and a point on the face the first one is on."""
     angles = list(angles or [0.0] * len(chamfers))
     obj.Radii = [c.distance for c in chamfers]
-    obj.EndRadii = [c.distance for c in chamfers]
+    obj.EndRadii = [c.law.at(1.0) if c.law else c.distance for c in chamfers]
     obj.OtherDistances = [c.other for c in chamfers]
     obj.Angles = angles
-    obj.Laws = [""] * len(chamfers)
+    # A taper is its end distance; anything more is written out as a law.
+    obj.Laws = [c.law.format() if c.law and len(c.law.points) > 2 else ""
+                for c in chamfers]
     points = []
     for chamfer, edge in zip(chamfers, edges, strict=True):
         point = chamfer.first
@@ -258,7 +260,11 @@ def _specs(obj, edges, shape=None):
 
 
 def _chamfer_specs(obj, edges, shape):
+    """Chamfer specs from the properties: Radii (and EndRadii, or Laws) the
+    first distance along each edge, OtherDistances or Angles the other."""
     distances = list(obj.Radii)
+    ends = list(obj.EndRadii) or distances
+    laws = list(getattr(obj, "Laws", []))
     others = list(getattr(obj, "OtherDistances", [])) or distances
     angles = list(getattr(obj, "Angles", []))
     firsts = list(getattr(obj, "FirstFaces", []))
@@ -270,7 +276,11 @@ def _chamfer_specs(obj, edges, shape):
         if angle and shape is not None:
             other = geometry.by_angle(shape, edge, d, angle)
         first = firsts[index] if index < len(firsts) and firsts[index].Length > 0 else None
-        specs.append((edge, geometry.Chamfer(d, other, first)))
+        end = ends[index] if index < len(ends) else d
+        law = geometry.Law.parse(laws[index]) if index < len(laws) else None
+        if law is None and abs(end - d) > 1e-12:
+            law = geometry.Law([(0.0, d), (1.0, end)])
+        specs.append((edge, geometry.Chamfer(d, other, first, law)))
     return specs
 
 

@@ -31,6 +31,9 @@ So the first job here is not exotic geometry. It is honesty.
   it was asked for when an upstream change reorders the faces, where stock
   `Part::Chamfer` swaps them without a word. Checked before and after it is
   built as fillets are; a plain one is written as a native `Part::Chamfer`.
+  Beyond stock: a distance that varies along the edge (an end distance, or a
+  law), built from cross-sections as fillets' laws are, on straight edges
+  and curved ones alike.
 - **Pre-flight and diagnosis.** Measures how far each blend can reach across
   its faces, says what is in the way (a hole, another blend, the face's edge, a
   sliver) and the largest radius that fits, before OCCT is asked.
@@ -103,9 +106,14 @@ The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 ### Chamfers
 
 Made with the panel (above) by OCCT's chamfer, in the same strategies as
-fillets; the bridges and the surface builder are fillets' only, for now. The
-pre-flight and validator know them (`geometry.Chamfer`), and their baseline
-was measured first, as the fillets' was:
+fillets, and from cross-sections (a triangle each) where OCCT cannot: a
+distance that varies along the edge, and where its chamfer fails. Where
+chamfers meet at a corner their wedges are cut together, a mitre. A chamfer
+that would run off its face at a sharp edge, across a sliver or into another
+chamfer is refused rather than built past it; a hole in the face it cuts
+through. The bridges are fillets' only, for now. The pre-flight and validator
+know chamfers (`geometry.Chamfer`), and their baseline was measured first,
+as the fillets' was:
 
 ```bash
 python -I corpus/run.py --chamfer
@@ -118,7 +126,7 @@ failed. They fail where the fillet builds on 13: tangent chains, shallow
 creases, a pipe cross. This tool's checks catch all 11 bad ones (10 on 1.1.1),
 and neither refuse nor reject any good one. Built by this tool instead, every
 one stock builds validly builds validly, and none of stock's invalid ones is
-handed back.
+handed back; 7 that stock fails or gets wrong are built (6 on 1.1.1).
 
 ## Demo
 

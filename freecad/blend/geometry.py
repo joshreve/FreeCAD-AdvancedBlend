@@ -145,24 +145,55 @@ class Chamfer:
     ``first``, the edge's first face, as stock does.
     """
 
-    def __init__(self, distance, other=None, first=None):
+    def __init__(self, distance, other=None, first=None, law=None):
         self.distance = float(distance)
         self.other = self.distance if other is None else float(other)
         self.first = first
+        # The first distance along the edge (a ``Law``; its section is not
+        # used), the other keeping its ratio to it: OCCT has no varying
+        # chamfer, so one with a law is built from surfaces.
+        if law is not None and all(abs(d - law.points[0][1]) < 1e-12 for _, d in law.points):
+            # Constant after all; the other keeps its proportion.
+            scale = law.points[0][1] / self.distance if self.distance else 1.0
+            self.distance, self.other = law.points[0][1], self.other * scale
+            law = None
+        self.law = law
 
     @property
     def equal(self):
         return abs(self.distance - self.other) < 1e-12
 
+    @property
+    def ratio(self):
+        """The other distance over the first."""
+        return self.other / self.distance if self.distance else 1.0
+
+    def at(self, t):
+        """``(first, other)`` distance at ``t`` along the edge."""
+        d = self.law.at(t) if self.law else self.distance
+        return d, d * self.ratio
+
+    @property
+    def largest(self):
+        top = self.law.largest if self.law else self.distance
+        return top * max(1.0, self.ratio)
+
+    @property
+    def smallest(self):
+        low = self.law.smallest if self.law else self.distance
+        return low * min(1.0, self.ratio)
+
     def _key(self):
         first = None if self.first is None or self.equal else \
             tuple(round(c, 9) for c in self.first)
-        return (self.distance, self.other, first)
+        law = tuple(self.law.points) if self.law else None
+        return (self.distance, self.other, first, law)
 
     def __repr__(self):
+        law = "" if self.law is None else ", law=%r" % self.law.format()
         if self.equal:
-            return "Chamfer(%r)" % self.distance
-        return "Chamfer(%r, %r)" % (self.distance, self.other)
+            return "Chamfer(%r%s)" % (self.distance, law)
+        return "Chamfer(%r, %r%s)" % (self.distance, self.other, law)
 
     def __eq__(self, other):
         return isinstance(other, Chamfer) and self._key() == other._key()
@@ -211,14 +242,7 @@ def chamfer_faces(shape, edge, chamfer):
     ``shape``: the distance ``first`` asks for on whichever face it lies on."""
     if chamfer.equal or chamfer.first is None:
         return chamfer.distance, chamfer.other
-    import Part
-
-    faces = adjacent_faces(shape, edge)
-    if len(faces) != 2:
-        return chamfer.distance, chamfer.other
-    mark = Part.Vertex(chamfer.first)
-    gaps = [face.distToShape(mark)[0] for face in faces]
-    if gaps[1] < gaps[0]:
+    if first_index(shape, edge, chamfer) == 1:
         return chamfer.other, chamfer.distance
     return chamfer.distance, chamfer.other
 
@@ -226,11 +250,24 @@ def chamfer_faces(shape, edge, chamfer):
 def swapped(chamfer, shape, edge):
     """The same chamfer with its two distances on each other's faces."""
     faces = adjacent_faces(shape, edge)
-    d1, d2 = chamfer_faces(shape, edge, chamfer)
     if len(faces) != 2:
-        return Chamfer(chamfer.other, chamfer.distance)
-    # ``d1`` sits on faces[0]: swapped, faces[0] takes ``d2``.
-    return Chamfer(d2, d1, first_point(shape, edge, faces[0]))
+        return Chamfer(chamfer.other, chamfer.distance, law=chamfer.law)
+    now = 0 if first_index(shape, edge, chamfer) == 0 else 1
+    return Chamfer(chamfer.distance, chamfer.other,
+                   first_point(shape, edge, faces[1 - now]), chamfer.law)
+
+
+def first_index(shape, edge, chamfer):
+    """Which of the edge's faces in ``shape`` (0 or 1) takes ``distance``."""
+    if chamfer.first is None:
+        return 0
+    import Part
+
+    faces = adjacent_faces(shape, edge)
+    if len(faces) != 2:
+        return 0
+    mark = Part.Vertex(chamfer.first)
+    return 1 if faces[1].distToShape(mark)[0] < faces[0].distToShape(mark)[0] else 0
 
 
 def by_angle(shape, edge, distance, angle):
@@ -270,11 +307,11 @@ def radii(spec):
 
 
 def largest(spec):
-    return spec[1].largest if is_law(spec) else max(radii(spec))
+    return spec[1].largest if is_law(spec) or is_chamfer(spec) else max(radii(spec))
 
 
 def smallest(spec):
-    return spec[1].smallest if is_law(spec) else min(radii(spec))
+    return spec[1].smallest if is_law(spec) or is_chamfer(spec) else min(radii(spec))
 
 
 def is_degenerate(edge):

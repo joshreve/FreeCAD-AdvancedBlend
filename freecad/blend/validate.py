@@ -51,9 +51,10 @@ def volume_budget(source, specs):
         angle = geometry.wedge_angle(source, edge)
         if geometry.is_chamfer(spec):
             # Unknown: a right angle, where the triangle is largest.
-            section = geometry.chamfer_area(spec[1].distance,
-                                            math.pi / 2 if angle is None else angle,
-                                            spec[1].other)
+            chamfer = spec[1]
+            first = chamfer.law.largest if chamfer.law else chamfer.distance
+            section = geometry.chamfer_area(first, math.pi / 2 if angle is None else angle,
+                                            first * chamfer.ratio)
         else:
             # Unknown: assume a sharp wedge, which is generous.
             section = geometry.wedge_area(size, 0.5 if angle is None else angle)

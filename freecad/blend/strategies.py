@@ -86,6 +86,8 @@ def build(shape, specs):
     if any(chamfers):
         if not all(chamfers):
             raise RuntimeError("fillets and chamfers are not built in one go")
+        if any(spec[1].law is not None for spec in specs):
+            raise RuntimeError("OCCT's chamfer cannot vary along an edge")
         return _chamfer(shape, specs)
     shapes = {geometry.radii(spec) for spec in specs}
     edges = [spec[0] for spec in specs]
@@ -256,11 +258,15 @@ def is_bridge(strategy):
 
 
 def applicable(strategy, specs):
-    """OCCT's fillet cannot express a radius law or a G2 section. Chamfers
-    are OCCT's to build, in the plain ways: the bridges and the surface
-    builder make fillets."""
+    """OCCT's fillet cannot express a radius law or a G2 section, nor its
+    chamfer a distance that varies: those are the surface builder's. The
+    bridges make fillets only."""
     if any(geometry.is_chamfer(spec) for spec in specs):
-        return not is_bridge(strategy) and not getattr(strategy, "builds_laws", False)
+        if is_bridge(strategy):
+            return False
+        if any(spec[1].law is not None for spec in specs if geometry.is_chamfer(spec)):
+            return getattr(strategy, "builds_laws", False)  # OCCT's never varies
+        return True
     if any(geometry.is_law(spec) for spec in specs):
         return getattr(strategy, "builds_laws", False)
     return True

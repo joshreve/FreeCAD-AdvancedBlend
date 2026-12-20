@@ -90,7 +90,8 @@ NO_NATIVE = {
                  "which no stock fillet does",
     "bridge_r3": "stock fillets have no cliff edge option",
     "surface_built": "the blend is built from cross-sections (a law, a G2 "
-                     "section, or past what OCCT's fillet takes)",
+                     "section, a chamfer that varies along its edge, or past "
+                     "what OCCT's fillet or chamfer takes)",
 }
 
 
@@ -121,6 +122,8 @@ def expand(blend):
     specs = advanced._specs(blend, edges, base.Shape)
     if any(geometry.is_law(spec) for spec in specs):
         return None, "a radius law or G2 section has no stock counterpart"
+    if any(geometry.is_chamfer(spec) and spec[1].law for spec in specs):
+        return None, "a chamfer that varies along its edge has no stock counterpart"
     doc = blend.Document
     kind = "Part::Chamfer" if advanced.is_chamfer(blend) else "Part::Fillet"
     fillet = _native_fillet(doc, base, specs, blend.Name + kind[6:])

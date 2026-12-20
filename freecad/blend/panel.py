@@ -35,8 +35,9 @@ class Row:
     def chamfer(self, shape, mode=EQUAL):
         """This row as a ``geometry.Chamfer``. Raises ``ValueError`` for an
         angle that never meets the other face."""
+        law = self._distance_law()
         if mode == EQUAL:
-            return geometry.Chamfer(self.radius)
+            return geometry.Chamfer(self.radius, law=law)
         if mode == ANGLE:
             angle = DEFAULT_ANGLE if self.angle is None else self.angle
             other = geometry.by_angle(shape, self.edge, self.radius, angle)
@@ -44,7 +45,16 @@ class Row:
             other = self.radius if self.other is None else self.other
         first = self.first if self.first is not None \
             else geometry.first_point(shape, self.edge)
-        return geometry.Chamfer(self.radius, other, first)
+        return geometry.Chamfer(self.radius, other, first, law)
+
+    def _distance_law(self):
+        """A chamfer's first distance along the edge: its law, or a taper to
+        its end distance; ``None`` when it is constant."""
+        if self.law:
+            return geometry.Law(self.law)
+        if self.end is not None and abs(self.end - self.radius) > 1e-12:
+            return geometry.Law([(0.0, self.radius), (1.0, self.end)])
+        return None
 
     def spec(self, section=geometry.CIRCULAR):
         if self.law:
@@ -446,11 +456,17 @@ class TaskPanel:
     #: Each column's key and heading: a fillet's, and a chamfer's per mode.
     COLUMNS = (("name", "Edge"), ("radius", "Radius"), ("end", "End radius"),
                ("law", "Law (t:radius, ...)"), ("limit", "Up to"))
+    #: A chamfer's distance may vary along the edge as a fillet's radius
+    #: does: an end distance (a taper) or a law. The other face's distance
+    #: (or the angle) keeps its proportion to it.
     CHAMFER_COLUMNS = {
-        EQUAL: (("name", "Edge"), ("radius", "Distance"), ("limit", "Up to")),
+        EQUAL: (("name", "Edge"), ("radius", "Distance"), ("end", "End distance"),
+                ("law", "Law (t:distance, ...)"), ("limit", "Up to")),
         TWO: (("name", "Edge"), ("radius", "Distance"), ("other", "Other face"),
+              ("end", "End distance"), ("law", "Law (t:distance, ...)"),
               ("limit", "Up to")),
         ANGLE: (("name", "Edge"), ("radius", "Distance"), ("angle", "Angle (deg)"),
+                ("end", "End distance"), ("law", "Law (t:distance, ...)"),
                 ("limit", "Up to")),
     }
     SECTIONS = ((geometry.CIRCULAR, "Circular (rolling ball)"),
@@ -972,6 +988,10 @@ def _chamfer_model(model, blend, found):
         row = model.rows[-1]
         if i < len(blend.Radii):
             row.radius = blend.Radii[i]
+        if i < len(blend.EndRadii) and abs(blend.EndRadii[i] - row.radius) > 1e-12:
+            row.end = blend.EndRadii[i]
+        law = geometry.Law.parse(blend.Laws[i]) if i < len(blend.Laws) else None
+        row.law = law.points if law else None
         if i < len(others):
             row.other = others[i]
         if i < len(angles) and angles[i]:
