@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Shreve
 """Score one case in one process, so that a crash costs only that case.
 
-    python -I corpus/worker.py <case> stock|ours
+    python -I corpus/worker.py <case> stock|ours|stock-chamfer
 
 Prints one line, ``RESULT <json>``. ``run.py`` drives this.
 """
@@ -20,16 +20,18 @@ for _folder in (os.environ.get("FREECAD_BIN"), "/usr/lib/freecad/lib",
         sys.path.append(_folder)
 
 
-#: ``Part::Fillet``'s message for an exception that is not OCCT's own, which on
-#: Windows is how an access violation in the kernel arrives (#1822).
-FAULTED = "A fatal error occurred when making fillets"
+#: ``Part::Fillet``'s and ``Part::Chamfer``'s message for an exception that is
+#: not OCCT's own, which on Windows is how an access violation in the kernel
+#: arrives (#1822).
+FAULTED = "A fatal error occurred when making "
 
 
-def stock(shape, specs):
+def stock(shape, specs, kind="Fillet"):
     """What a FreeCAD user gets: a Part::Fillet feature, one maker, per-edge radii.
 
     PartDesign's Fillet behaves the same on the cases checked: both report
-    Up-to-date with an invalid shape.
+    Up-to-date with an invalid shape. ``kind="Chamfer"`` makes a Part::Chamfer
+    instead, its distance the case's radius, both sides equal.
     """
     import FreeCAD
     from freecad.blend import geometry
@@ -40,16 +42,16 @@ def stock(shape, specs):
     try:
         base = doc.addObject("Part::Feature", "Base")
         base.Shape = shape
-        fillet = doc.addObject("Part::Fillet", "Fillet")
-        fillet.Base = base
-        fillet.Edges = [(_index(shape, edge), r, r) for edge, r in specs]
+        feature = doc.addObject("Part::" + kind, kind)
+        feature.Base = base
+        feature.Edges = [(_index(shape, edge), r, r) for edge, r in specs]
         doc.recompute()
-        state = list(fillet.State)
-        if "Invalid" in state or "Error" in state or fillet.Shape.isNull():
-            if fillet.getStatusString() == FAULTED:
+        state = list(feature.State)
+        if "Invalid" in state or "Error" in state or feature.Shape.isNull():
+            if feature.getStatusString().startswith(FAULTED):
                 return None, "fault"
             return None, "failed"
-        return fillet.Shape.copy(), None
+        return feature.Shape.copy(), None
     finally:
         FreeCAD.closeDocument(doc.Name)
 
@@ -103,7 +105,10 @@ def main(name, mode):
     from corpus import cases, oracle
 
     shape, specs, _note = cases.build(name)
-    result, detail = (stock if mode == "stock" else ours)(shape, specs)
+    if mode == "stock-chamfer":
+        result, detail = stock(shape, specs, "Chamfer")
+    else:
+        result, detail = (stock if mode == "stock" else ours)(shape, specs)
     out = {"edges": len(specs), "detail": detail, "treatment": _treatment(detail)}
     if mode == "ours" and result is None:
         out["suggestions"] = _suggestions(shape, specs, oracle)

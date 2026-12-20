@@ -93,6 +93,21 @@ The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 > of a thin plate is perfectly legitimate. The benchmark caught that on its first
 > run.
 
+### Chamfers
+
+Not made by this tool yet; their baseline is measured first, as the
+fillets' was:
+
+```bash
+python -I corpus/run.py --chamfer
+```
+
+Every case as a stock `Part::Chamfer`, its distance the case's radius, beside
+stock's fillet of the same edges (`corpus/CHAMFER-RESULTS.md`). On 26.3, of
+the 86 a chamfer can express: 38 valid, 11 silently invalid (10 on 1.1.1), 37
+failed. They fail where the fillet builds on 13: tangent chains, shallow
+creases, a pipe cross.
+
 ## Demo
 
 `demo/AdvancedBlend-demo.FCStd` shows 33 of the corpus's cases, before and

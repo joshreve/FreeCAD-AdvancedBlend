@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Shreve
 """Score the corpus against stock FreeCAD and against the solver.
 
-    python -I corpus/run.py [--write] [case ...]
+    python -I corpus/run.py [--write] [--chamfer] [case ...]
 
 Every case runs twice, stock and ours, each in its own process: an OCCT crash
 takes down one worker and is recorded as CRASH, not the whole run. Results are
@@ -11,6 +11,11 @@ judged by ``corpus/oracle.py``, never by the tool's own validator.
 The number that matters is not how many cases build, but how many build
 *correctly* - and how many bad results are caught rather than handed back.
 ``--write`` records the table in ``corpus/RESULTS.md``.
+
+``--chamfer`` runs every case as a stock ``Part::Chamfer`` instead, its
+distance the case's radius, beside stock's fillet of the same edges: the
+baseline for chamfers, measured before the tool makes them. ``--write`` then
+records it in ``corpus/CHAMFER-RESULTS.md``.
 """
 import concurrent.futures
 import json
@@ -59,6 +64,8 @@ def score(name, mode):
 
 
 def _outcome(mode, result):
+    """Stock's outcome (``stock``, ``stock-chamfer``) or the tool's (``ours``)."""
+    mode = "stock" if mode.startswith("stock") else mode
     detail = result["detail"]
     if "faults" not in result:  # nothing was produced
         if detail == "not expressible":
@@ -182,10 +189,89 @@ def write(rows, totals, seconds):
         out.write("\n".join(lines))
 
 
+def run_chamfers(names, jobs=None):
+    jobs = jobs or max(2, (os.cpu_count() or 4) // 2)
+    work = [(n, m) for n in names for m in ("stock", "stock-chamfer")]
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        results = dict(zip(work, pool.map(lambda w: score(*w), work), strict=True))
+    return [(n, results[(n, "stock")], results[(n, "stock-chamfer")]) for n in names]
+
+
+def chamfer_summary(rows):
+    """How stock's chamfers fare, and where they part from its fillets."""
+    def count(test):
+        return sum(1 for _name, fillet, chamfer in rows
+                   if test(fillet["outcome"], chamfer["outcome"]))
+
+    return {
+        "cases": len(rows),
+        "stock chamfer valid": count(lambda f, c: c == "valid"),
+        "stock chamfer silently invalid": count(lambda f, c: c == "SILENTLY-INVALID"),
+        "stock chamfer crashed": count(lambda f, c: c in (CRASH, TIMED_OUT)),
+        "stock chamfer failed loudly": count(lambda f, c: c == "failed"),
+        "not expressible (a law)": count(lambda f, c: c == "n/a"),
+        "fillet valid, chamfer not": count(lambda f, c: f == "valid" and c != "valid"),
+        "chamfer valid, fillet not": count(lambda f, c: c == "valid" and f != "valid"),
+        "worker errors": count(lambda f, c: ERROR in (f, c)),
+    }
+
+
+def chamfer_table(rows):
+    width = max(len(r[0]) for r in rows)
+    lines = [
+        "%-*s  %-18s  %s" % (width, "case", "stock fillet", "stock chamfer"),
+        "%-*s  %-18s  %s" % (width, "-" * width, "-" * 18, "-" * 18),
+    ]
+    for name, fillet, chamfer in rows:
+        lines.append("%-*s  %-18s  %s" % (width, name, fillet["outcome"], chamfer["outcome"]))
+    return lines
+
+
+def write_chamfers(rows, totals, seconds):
+    lines = [
+        "# Corpus results: chamfers",
+        "",
+        "Written by `python -I corpus/run.py --chamfer --write` against FreeCAD %s, in %.0f s."
+        % (_freecad_version(), seconds),
+        "Every case as a stock `Part::Chamfer`, its distance the case's radius,",
+        "beside a stock `Part::Fillet` of the same edges; both judged by",
+        "`corpus/oracle.py`. The baseline for chamfers: this tool does not make",
+        "them yet.",
+        "",
+        "| | |", "|---|---|",
+    ]
+    lines += ["| %s | %d |" % (k, v) for k, v in totals.items()]
+    lines += ["", "```"] + chamfer_table(rows) + ["```", ""]
+    with open(os.path.join(HERE, "CHAMFER-RESULTS.md"), "w", encoding="utf-8") as out:
+        out.write("\n".join(lines))
+
+
+def main_chamfers(names, argv):
+    started = time.time()
+    rows = run_chamfers(names)
+    seconds = time.time() - started
+    print()
+    print("\n".join(chamfer_table(rows)))
+    totals = chamfer_summary(rows)
+    print()
+    for key, value in totals.items():
+        print("%-30s %d" % (key, value))
+    for name, fillet, chamfer in rows:
+        for label, result in (("fillet", fillet), ("chamfer", chamfer)):
+            if result.get("faults") or result["outcome"] in (CRASH, ERROR):
+                print("  %s / %s: %s" % (
+                    name, label, "; ".join(result.get("faults") or [result.get("error", "")])))
+    if "--write" in argv:
+        write_chamfers(rows, totals, seconds)
+    return 1 if totals["worker errors"] else 0
+
+
 def main(argv):
     from corpus import cases
 
     names = [a for a in argv if not a.startswith("--")] or cases.names()
+    if "--chamfer" in argv:
+        return main_chamfers(names, argv)
     started = time.time()
     rows = run(names)
     seconds = time.time() - started

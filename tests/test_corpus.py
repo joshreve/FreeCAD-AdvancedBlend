@@ -45,3 +45,18 @@ def test_per_edge_radii_follow_the_case():
 
     _, specs, _ = cases.build("box-corner-three-radii")
     assert sorted(r for _, r in specs) == [1.0, 2.0, 3.0]
+
+
+def test_stock_chamfers_are_scored_as_stock():
+    """The chamfer baseline: a stock Part::Chamfer, judged like stock's fillet."""
+    import pytest
+
+    from corpus import cases, run, worker
+
+    shape, specs, _ = cases.build("box-single-edge-small")
+    result, detail = worker.stock(shape, specs, "Chamfer")
+    assert detail is None and result.isValid()
+    # One 1 mm chamfer along a 10 mm edge takes a half-square of 1 along it.
+    assert shape.Volume - result.Volume == pytest.approx(10 * 0.5, rel=1e-9)
+    assert run._outcome("stock-chamfer", {"detail": None, "faults": []}) == "valid"
+    assert run._outcome("stock-chamfer", {"detail": None, "faults": ["x"]}) == "SILENTLY-INVALID"

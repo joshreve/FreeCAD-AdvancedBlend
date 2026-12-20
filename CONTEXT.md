@@ -434,6 +434,18 @@ its length is not). Measured, 26.3:
   middle and a tenth in from each end. It also builds `step-sliver` and
   `step-0.2` exactly (the step's nose), which sliver removal only offered,
   changing the part: R3 added to what they accept.
+- **Chamfers, step 1: the baseline (2026-12-20, plan B4).** `corpus/run.py
+  --chamfer` runs every case as a stock `Part::Chamfer` (worker mode
+  `stock-chamfer`, distance = the case's radius, both sides) beside stock's
+  `Part::Fillet`, judged by the same oracle; `--write` records
+  `corpus/CHAMFER-RESULTS.md`. 26.3: 38 valid, 11 silently invalid, 37
+  loud, 0 crashes, 19 laws n/a. Fillet valid but chamfer not on 13 (tangent
+  chains: `filleted-box-all-edges`, `rounded-slab-top`; shallow creases:
+  `faceted-arch-*`, `polygon-uprights`; silently invalid: `box-tiny-radius`,
+  `shell-outer`, `pipe-cross`, `sewn-half-cylinders`), the other way on 2
+  (`rib-root-meets-plate-edge`, `occt-1701-equal-radius`). 1.1.1 differs
+  on `box-tiny-radius` (valid there). Next: validator and pre-flight for a
+  chamfer's triangle section.
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as
