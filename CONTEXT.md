@@ -411,6 +411,19 @@ its length is not). Measured, 26.3:
   and face count, where OCCT's solid is invalid (corpus
   `top-into-a-tangent-boss`); the blend-boss edge's curves part by more
   than its tolerance, so `_cover_tolerances` widens it (to 1e-5).
+- **Across several flats (2026-12-19, #29).** Pre-flight bounded every
+  edge by its neighbours' lengths as if it met its faces square, and refused
+  7 fillets stock builds on faceted parts: a 16- or 48-sided pad's top
+  outline, an arch of flats, a roof of several. A fillet meets each face
+  `r * cot(a / 2)` from its edge (`a` the wedge's angle; a fifth of `r` at a
+  22.5 degree crease), takes `r * cot(b / 2)` of a filleted neighbour at a
+  corner of angle `b`, and crosses a shallow crease (under 45 degrees, not
+  filleted) onto the next flat, as OCCT's does on the roof
+  (`feasibility._reach`, `_corner_reach`, `_room`). Only ever relaxed: the
+  geometry says a star's points get a third of the old bound, and stock
+  builds them, so they keep it. Still only offered R5 (#30): a fillet that
+  must cross a narrow face, a chamfer's lower edge or a foot on stair
+  treads, diagnosed D5 (sliver) where it is D2.
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as

@@ -580,6 +580,90 @@ def L_INSIDE_UPRIGHT(shape):
             if abs(e.BoundBox.XMin - 10) < 1e-6 and abs(e.BoundBox.YMin - 10) < 1e-6]
 
 
+# --- Across several flats ----------------------------------------------------
+# Faceted parts: a polygon outline extruded, an arch of flats, a chamfer, a
+# roof or a floor of several. A fillet there crosses, or meets, flats that are
+# not square to it, so the room each face gives is not its width.
+
+def _prism(points, length=30.0):
+    """An outline in XZ, extruded 30 along Y."""
+    import Part
+    corners = [_v(x, 0, z) for x, z in points]
+    return Part.Face(Part.makePolygon(corners + corners[:1])).extrude(_v(0, length, 0))
+
+
+def _faceted_arch(flats=8):
+    """A wall 8 wide on a plate, topped with a half-round of ``flats`` flats."""
+    def build():
+        import math
+
+        import Part
+        top = [(15 - 4 * math.cos(math.pi * i / flats), 7 + 4 * math.sin(math.pi * i / flats))
+               for i in range(flats + 1)]
+        wall = _prism([(11, 3)] + top + [(19, 3)])
+        return Part.makeBox(30, 30, 3).fuse(wall).removeSplitter()
+    return build
+
+
+def ARCH_CREASES(shape):
+    """The creases between the arch's flats."""
+    return [e for e in _running_along_y(shape) if e.BoundBox.ZMin > 7.01
+            and 11.01 < e.BoundBox.XMin < 18.99]
+
+
+def ARCH_TOP_CREASE(shape):
+    """One crease, the one left of the arch's crown."""
+    return [sorted(ARCH_CREASES(shape), key=lambda e: e.BoundBox.XMin)[2]]
+
+
+def _running_along_y(shape):
+    """Straight edges 30 long along Y: the creases of a ``_prism``."""
+    return [e for e in shape.Edges if abs(e.BoundBox.YMax - e.BoundBox.YMin - 30) < 1e-6
+            and abs(e.BoundBox.XMax - e.BoundBox.XMin) < 1e-6
+            and abs(e.BoundBox.ZMax - e.BoundBox.ZMin) < 1e-6]
+
+
+def _at_xz(x, z):
+    def select(shape):
+        return [e for e in _running_along_y(shape)
+                if abs(e.BoundBox.XMin - x) < 1e-6 and abs(e.BoundBox.ZMin - z) < 1e-6]
+    return select
+
+
+def _chamfered_block():
+    """A 20 x 30 x 10 block with a 1 mm chamfer along one top edge."""
+    import Part
+    block = Part.makeBox(20, 30, 10)
+    return block.makeChamfer(1.0, _at_xz(20, 10)(block))
+
+
+def _roof():
+    """A block whose top falls to one side over four shallow flats."""
+    return _prism([(0, 0), (20, 0), (20, 10), (18.5, 10.4), (17, 10.7), (15.5, 10.9),
+                   (14, 11), (0, 11)])
+
+
+def _stair_foot():
+    """A wall standing on a floor of 1 mm treads, each 0.3 below the last."""
+    outline = [(0, 0), (30, 0)]
+    for k in range(12, -1, -1):
+        outline += [(18 + k, 6.6 - 0.3 * k), (17 + k, 6.6 - 0.3 * k)]
+    return _prism(outline + [(17, 10), (15, 10), (15, 3), (0, 3)])
+
+
+def _faceted_cylinder(sides, radius=8.0, height=6.0):
+    """A cylinder of ``sides`` flats, the way a polygon sketch pads."""
+    def build():
+        import math
+
+        import Part
+        corners = [_v(15 + radius * math.cos(2 * math.pi * i / sides),
+                      15 + radius * math.sin(2 * math.pi * i / sides), 0)
+                   for i in range(sides)]
+        return Part.Face(Part.makePolygon(corners + corners[:1])).extrude(_v(0, 0, height))
+    return build
+
+
 # --- The corpus --------------------------------------------------------------
 
 CASES = [
@@ -829,6 +913,37 @@ CASES = [
     Case("rounded-slab-top-oversized", lambda: _rounded_slab(), TOP_EDGES, 3.5,
          "Top chain of a rounded slab past its 3 mm corner radius: rolls over "
          "the corners' smooth edges (D1), which OCCT handles itself."),
+
+    # Across several flats
+    Case("polygon-top-outline", _faceted_cylinder(16), _flat_at(6), 2.0,
+         "The top outline of a 16-sided pad at 2: each edge meets the next at "
+         "a shallow corner, and its fillet takes a fifth of its radius there."),
+    Case("polygon-top-outline-large", _faceted_cylinder(16), _flat_at(6), 5.0,
+         "The same outline at 5, more than the 3.1 mm flats are wide."),
+    Case("polygon48-top-outline", _faceted_cylinder(48), _flat_at(6), 3.0,
+         "A 48-sided pad's top outline at 3: flats 1 mm wide."),
+    Case("polygon-uprights", _faceted_cylinder(16), VERTICAL_EDGES, 3.0,
+         "Every crease up the side of a 16-sided pad at 3."),
+    Case("faceted-arch-creases", _faceted_arch(), ARCH_CREASES, 1.0,
+         "Every crease of an arch of eight 1.6 mm flats at 1: shallow creases, "
+         "a fillet meeting each flat a fifth of its radius away."),
+    Case("faceted-arch-one-crease", _faceted_arch(), ARCH_TOP_CREASE, 6.0,
+         "One crease of the arch at 6, nearly four times the flats' width."),
+    Case("faceted-arch-creases-oversized", _faceted_arch(), ARCH_CREASES, 6.0,
+         "Every crease of the arch at 6: the fillets overlap, on a wall only "
+         "8 wide.",
+         overflow="D3", accepts=("R4", "R5", "refuse")),
+    Case("roof-eave", _roof, _at_xz(20, 10), 4.0,
+         "The eave of a roof of four shallow flats at 4, over twice the first "
+         "flat's 1.6: it crosses onto the next."),
+    Case("chamfer-lower-edge-oversized", _chamfered_block, _at_xz(20, 9), 4.0,
+         "The lower edge of a 1 mm chamfer at 4: the fillet runs off the "
+         "chamfer, over its 45 degree crease onto the top.",
+         overflow="D2", accepts=("R2", "R3", "R5")),
+    Case("wall-foot-on-stairs", _stair_foot, _at_xz(17, 6.6), 3.0,
+         "Concave, the foot of a wall on a floor of 1 mm treads at 3: the "
+         "fillet runs off the top tread, over the step.",
+         overflow="D2", accepts=("R2", "R3", "R5")),
 
     # Upstream repros
     Case("sewn-half-cylinders", _sewn_half_cylinders(0.0), SEWN_SEAM, 75.0,

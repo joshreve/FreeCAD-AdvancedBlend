@@ -19,6 +19,8 @@ refusal is its own failure mode, so the gate is deliberately two-tier: hard-refu
 only what is likely to crash, and let validation arbitrate everything else.
 """
 
+import math
+
 from freecad.blend import geometry
 
 #: Below this fraction of the hard limit, nothing is reported at all.
@@ -31,8 +33,23 @@ WARN = "warn"
 def _neighbour_bound(shape, edge, others):
     """The tightest bound the edges meeting ``edge`` put on its radius.
 
-    A fillet grows along each neighbour by about its radius, so a neighbour of
-    length L allows L, or L / 2 when a fillet is also coming from its far end.
+    A fillet meets each face it joins ``r * cot(a / 2)`` from the edge, ``a``
+    the wedge's angle: its radius on a box's edge, a fifth of it where two flats
+    meet at a shallow crease. So a neighbour of length L allows ``L / reach``,
+    or half that when a fillet is also coming from its far end. Bounding every
+    edge by L, as if each met its faces at a right angle, refused fillets stock
+    builds on a faceted arch. The bound is only ever relaxed this way: at a
+    point sharper than a right angle (a star's), where the geometry says a
+    third, stock builds what that would refuse.
+
+    A neighbour being filleted too is the next edge of an outline, and meets
+    this one's fillet at a corner: each takes ``r * cot(b / 2)`` of the other,
+    ``b`` the corner's angle. A box's corner is a right angle, so its radius
+    again; a sixteen-sided prism's top outline, a fifth.
+
+    The room a neighbour gives does not stop at its far end when the face the
+    fillet grows across carries on past a shallow crease nobody is filleting:
+    the fillet crosses onto the next flat, as OCCT's does on a roof of several.
     ``others`` are the edges being filleted alongside; ``None`` means unknown,
     so every far end is assumed to be filleted.
 
@@ -43,6 +60,8 @@ def _neighbour_bound(shape, edge, others):
     Validation arbitrates those.
     """
     bound = None
+    reach = _reach(shape, edge)
+    faces = geometry.adjacent_faces(shape, edge)
     for other in shape.Edges:
         if other.isSame(edge) or geometry.is_degenerate(other):
             continue
@@ -52,16 +71,127 @@ def _neighbour_bound(shape, edge, others):
             continue
         if geometry.tangent_at_shared_vertex(edge, other):
             continue
-        far = [v for v in other.Vertexes
-               if not any(v.Point.distanceToPoint(w.Point) < 1e-7 for w in edge.Vertexes)]
-        shared_far = others is None or any(
-            not o.isSame(edge) and not o.isSame(other)
-            and any(f.Point.distanceToPoint(w.Point) < 1e-7 for f in far for w in o.Vertexes)
-            for o in others
-        )
-        limit = other.Length / 2.0 if shared_far else other.Length
+        room = _room(shape, edge, other, faces, others)
+        filleted = others is not None and any(o.isSame(other) for o in others)
+        limit = room / (_corner_reach(edge, other) if filleted else reach)
         bound = limit if bound is None else min(bound, limit)
     return bound
+
+
+#: A crease turning less than this between two flats lets a fillet cross it.
+_CROSSABLE = math.radians(45.0)
+
+
+def _filleted_at(point, others, skip):
+    """True when an edge being filleted (other than ``skip``) ends at ``point``."""
+    if others is None:
+        return True
+    return any(not any(o.isSame(s) for s in skip)
+               and any(point.distanceToPoint(w.Point) < 1e-7 for w in o.Vertexes)
+               for o in others)
+
+
+def _room(shape, edge, other, faces, others):
+    """How far a fillet on ``edge`` can reach along the neighbour ``other``.
+
+    Its length, or half when a fillet comes from its far end too; and on past
+    that end along the next edge of the same outline while the face beyond is
+    a shallow turn from this one and no fillet arrives there.
+    """
+    import Part
+
+    total = 0.0
+    seen = [edge]
+    current, near = other, _shared_point(edge, other)
+    face = next((f for f in faces if any(e.isSame(current) for e in f.Edges)), None)
+    for _ in range(64):
+        far = _far_point(current, near)
+        if far is None:
+            return total + current.Length
+        seen.append(current)
+        if _filleted_at(far, others, seen):
+            return total + current.Length / 2.0
+        total += current.Length
+        if face is None:
+            return total
+        step = _next_flat(shape, current, far, face)
+        if step is None:
+            return total
+        following, beyond = step
+        if following.Curve.TypeId != "Part::GeomLine" or geometry.is_degenerate(following):
+            return total
+        try:
+            turn = _normal(face, far).getAngle(_normal(beyond, far))
+        except Part.OCCError:
+            return total
+        if turn >= _CROSSABLE:
+            return total
+        current, near, face = following, far, beyond
+    return total
+
+
+def _shared_point(a, b):
+    for va in a.Vertexes:
+        for vb in b.Vertexes:
+            if va.Point.distanceToPoint(vb.Point) < 1e-7:
+                return va.Point
+    return None
+
+
+def _far_point(edge, near):
+    far = [v.Point for v in edge.Vertexes if v.Point.distanceToPoint(near) >= 1e-7]
+    return far[0] if far else None
+
+
+def _normal(face, point):
+    u, v = face.Surface.parameter(point)
+    return face.normalAt(u, v)
+
+
+def _next_flat(shape, current, far, face):
+    """The outline's next edge past ``far`` and the face it runs along.
+
+    ``current`` lies between ``face`` (the one the fillet grows across) and a
+    cap. The next edge of that cap at ``far`` bounds the face beyond the crease
+    there, which is the face the fillet would cross onto.
+    """
+    caps = [f for f in geometry.adjacent_faces(shape, current) if not f.isSame(face)]
+    if len(caps) != 1:
+        return None
+    cap = caps[0]
+    following = [e for e in cap.Edges if not e.isSame(current)
+                 and any(far.distanceToPoint(v.Point) < 1e-7 for v in e.Vertexes)]
+    if len(following) != 1:
+        return None
+    beyond = [f for f in geometry.adjacent_faces(shape, following[0]) if not f.isSame(cap)]
+    if len(beyond) != 1 or beyond[0].isSame(face):
+        return None
+    return following[0], beyond[0]
+
+
+def _corner_reach(edge, other):
+    """How far a fillet on ``edge`` takes of a filleted ``other``, per unit of radius.
+
+    ``cot(b / 2)`` for edges meeting at angle ``b``, never more than 1.
+    """
+    point = _shared_point(edge, other)
+    ends = [_far_point(e, point) for e in (edge, other)]
+    if point is None or any(end is None for end in ends):
+        return 1.0
+    angle = (ends[0] - point).getAngle(ends[1] - point)
+    return min(1.0, 1.0 / max(math.tan(angle / 2.0), 1e-9))
+
+
+def _reach(shape, edge):
+    """How far a fillet meets its faces from ``edge``, per unit of radius.
+
+    ``cot(a / 2)`` for a wedge of angle ``a``, never more than the right
+    angle's 1; and 1 when the angle cannot be measured.
+    """
+    angle = geometry.wedge_angle(shape, edge)
+    if angle is None:
+        return 1.0
+    return min(1.0, 1.0 / max(math.tan(angle / 2.0), 1e-9))
 
 
 def max_radius(shape, edge, others=None):

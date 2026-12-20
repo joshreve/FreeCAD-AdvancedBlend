@@ -123,3 +123,56 @@ def test_degenerate_neighbours_are_ignored():
 
     cone = Part.makeCone(5, 0, 10)
     assert feasibility.check(cone, [(e, 1.0) for e in cone.Edges])[0] == []
+
+
+def _case(name):
+    from corpus import cases
+
+    return cases.build(name)[:2]
+
+
+@pytest.mark.parametrize("name", [
+    "faceted-arch-creases", "faceted-arch-one-crease", "polygon-top-outline",
+    "polygon-top-outline-large", "polygon48-top-outline", "roof-eave",
+])
+def test_flats_not_square_to_the_fillet_give_it_more_room(name):
+    """Stock builds every one of these; bounding by the flats' widths refused them."""
+    from freecad.blend import feasibility
+
+    shape, specs = _case(name)
+    assert feasibility.check(shape, specs)[0] == []
+
+
+def test_a_shallow_crease_takes_a_fifth_of_the_radius():
+    """An arch of 1.56 mm flats creased 22.5 degrees, every crease filleted."""
+    import math
+
+    from freecad.blend import feasibility
+
+    shape, specs = _case("faceted-arch-creases")
+    width = 2 * 4 * math.sin(math.pi / 16)
+    edges = [spec[0] for spec in specs]
+    expected = (width / 2) / math.tan(math.radians(22.5) / 2)
+    assert feasibility.max_radius(shape, edges[3], edges) == pytest.approx(expected, rel=1e-6)
+
+
+def test_a_fillet_crosses_shallow_creases_but_not_a_chamfers():
+    """A roof's 15 degree creases are crossed; a chamfer's 45 degree one is not."""
+    import math
+
+    from freecad.blend import feasibility
+
+    shape, specs = _case("chamfer-lower-edge-oversized")
+    edge = specs[0][0]
+    # The 1.41 mm chamfer, met 0.41 of the radius away: bounded there, at 3.41.
+    assert feasibility.max_radius(shape, edge, [edge]) == pytest.approx(
+        math.sqrt(2) / math.tan(math.radians(22.5)), rel=1e-6)
+    assert feasibility.check(shape, specs)[0]
+
+
+def test_a_point_sharper_than_a_right_angle_is_bounded_as_before():
+    """Not tightened by the geometry: stock builds a star's points at 1."""
+    from freecad.blend import feasibility
+
+    shape, specs = _case("star-points")
+    assert feasibility.check(shape, specs)[0] == []

@@ -1,24 +1,24 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 79 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 88 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
 | | |
 |---|---|
-| cases | 95 |
+| cases | 105 |
 | stock silently invalid | 14 |
 | stock crashed | 1 |
-| stock failed loudly | 19 |
+| stock failed loudly | 22 |
 | bad stock results caught | 10 |
 | bad stock results rescued | 5 |
 | stock failures rescued | 7 |
 | beyond stock, built | 17 |
 | beyond stock, refused | 2 |
 | false refusals | 0 |
-| overflow cases | 32 |
+| overflow cases | 35 |
 | overflow rescued | 11 |
-| overflow offered a suggestion | 19 |
+| overflow offered a suggestion | 22 |
 | wrong treatment | 0 |
 | returned invalid | 0 |
 | suggested invalid | 0 |
@@ -117,6 +117,16 @@ rib-top-2mm                        SILENTLY-INVALID    suggested (R4, R5)
 slot-floor-overlap                 failed              suggested (R4, R5)
 plate-front-overlap                failed              suggested (R4, R5)
 rounded-slab-top-oversized         valid               valid (all_at_once)
+polygon-top-outline                valid               valid (all_at_once)
+polygon-top-outline-large          valid               valid (all_at_once)
+polygon48-top-outline              valid               valid (all_at_once)
+polygon-uprights                   valid               valid (all_at_once)
+faceted-arch-creases               valid               valid (all_at_once)
+faceted-arch-one-crease            valid               valid (all_at_once)
+faceted-arch-creases-oversized     failed              suggested (R5)
+roof-eave                          valid               valid (all_at_once)
+chamfer-lower-edge-oversized       failed              suggested (R5)
+wall-foot-on-stairs                failed              suggested (R5)
 sewn-half-cylinders                valid               valid (all_at_once)
 sewn-half-cylinders-tilted         SILENTLY-INVALID    refused after 1 try
 occt-1808-all-edges                failed              suggested (R5)
