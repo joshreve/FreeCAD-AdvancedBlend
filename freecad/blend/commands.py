@@ -9,7 +9,8 @@ import FreeCAD
 
 ICONS = os.path.join(os.path.dirname(__file__), "resources", "icons")
 
-COMMANDS = ["Blend_Fillet", "Blend_SelectChain", "Blend_MaxRadius", "Blend_ExpandToFeatures"]
+COMMANDS = ["Blend_Fillet", "Blend_Chamfer", "Blend_SelectChain", "Blend_MaxRadius",
+            "Blend_ExpandToFeatures"]
 
 
 def _selected_edges():
@@ -53,6 +54,30 @@ class _Fillet:
         radius = FreeCAD.ParamGet(
             "User parameter:BaseApp/Preferences/Mod/Blend").GetFloat("DefaultRadius", 1.0)
         panel.open_for(base, names, radius)
+
+
+class _Chamfer(_Fillet):
+    """The same panel, opened on chamfers."""
+
+    def GetResources(self):
+        return {
+            "MenuText": "Chamfer edges",
+            "ToolTip": (
+                "Chamfer the selected edges: an equal distance, two distances or a "
+                "distance and angle, checked before and after it is built"
+            ),
+            "Pixmap": os.path.join(ICONS, "chamfer.svg"),
+        }
+
+    def Activated(self):
+        from freecad.blend import panel
+
+        base, names = _selected_names()
+        if not names:
+            return
+        distance = FreeCAD.ParamGet(
+            "User parameter:BaseApp/Preferences/Mod/Blend").GetFloat("DefaultDistance", 1.0)
+        panel.open_for(base, names, distance, panel.CHAMFER)
 
 
 class _SelectChain:
@@ -113,8 +138,8 @@ class _ExpandToFeatures:
     def GetResources(self):
         return {
             "MenuText": "Expand to stock features",
-            "ToolTip": "Replace the selected advanced blend with a stock Part Fillet, "
-                       "where one builds the same result",
+            "ToolTip": "Replace the selected advanced blend with a stock Part Fillet "
+                       "(or Part Chamfer), where one builds the same result",
             "Pixmap": os.path.join(ICONS, "blend.svg"),
         }
 
@@ -140,9 +165,9 @@ class _ExpandToFeatures:
         if fillet is None:
             FreeCAD.Console.PrintWarning(
                 "Blend: %s stays an advanced blend: %s.\n" % (blend.Label, why))
-        elif fillet.TypeId == "Part::Fillet":
+        elif fillet.TypeId in ("Part::Fillet", "Part::Chamfer"):
             FreeCAD.Console.PrintMessage(
-                "Blend: %s is now a stock Part Fillet.\n" % fillet.Label)
+                "Blend: %s is now a stock %s.\n" % (fillet.Label, fillet.TypeId[6:]))
         else:
             FreeCAD.Console.PrintMessage(
                 "Blend: now stock features: %s fillets %s before %s.\n"
@@ -151,6 +176,7 @@ class _ExpandToFeatures:
 
 def register():
     FreeCADGui.addCommand("Blend_Fillet", _Fillet())
+    FreeCADGui.addCommand("Blend_Chamfer", _Chamfer())
     FreeCADGui.addCommand("Blend_SelectChain", _SelectChain())
     FreeCADGui.addCommand("Blend_MaxRadius", _MaxRadius())
     FreeCADGui.addCommand("Blend_ExpandToFeatures", _ExpandToFeatures())

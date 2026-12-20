@@ -8,14 +8,43 @@ view by the Blend command and when an AdvancedBlend is edited.
 """
 from freecad.blend import feasibility, geometry
 
+FILLET = "fillet"
+CHAMFER = "chamfer"
+
+#: How a chamfer is sized: one distance on both faces, a distance on each,
+#: or a distance along the first face and its angle to it.
+EQUAL = "equal"
+TWO = "two"
+ANGLE = "angle"
+
+#: A chamfer asked by angle before one is typed: an equal one on a box edge.
+DEFAULT_ANGLE = 45.0
+
 
 class Row:
     def __init__(self, name, edge, radius, end=None):
         self.name = name
         self.edge = edge
-        self.radius = radius
+        self.radius = radius  # a chamfer's distance along its first face
         self.end = end  # None: constant
         self.law = None  # a geometry.Law's points, or None
+        self.other = None  # a chamfer's distance along the other face; None: equal
+        self.angle = None  # a chamfer's angle to its first face; None: 45
+        self.first = None  # a point on the chamfer's first face; None: OCCT's first
+
+    def chamfer(self, shape, mode=EQUAL):
+        """This row as a ``geometry.Chamfer``. Raises ``ValueError`` for an
+        angle that never meets the other face."""
+        if mode == EQUAL:
+            return geometry.Chamfer(self.radius)
+        if mode == ANGLE:
+            angle = DEFAULT_ANGLE if self.angle is None else self.angle
+            other = geometry.by_angle(shape, self.edge, self.radius, angle)
+        else:
+            other = self.radius if self.other is None else self.other
+        first = self.first if self.first is not None \
+            else geometry.first_point(shape, self.edge)
+        return geometry.Chamfer(self.radius, other, first)
 
     def spec(self, section=geometry.CIRCULAR):
         if self.law:
@@ -37,8 +66,10 @@ class Row:
 class Model:
     """The edges being blended, on one base object."""
 
-    def __init__(self, base, names, radius=1.0):
+    def __init__(self, base, names, radius=1.0, kind=FILLET):
         self.base = base
+        self.kind = kind
+        self.mode = EQUAL  # how a chamfer is sized
         self.section = geometry.CIRCULAR
         self.accepted = ""  # an approximate bridge chosen from the suggestions
         self._last = None  # (request, Report) of the last check
@@ -80,6 +111,50 @@ class Model:
             row.end = None
             row.law = None
 
+    @property
+    def chamfers(self):
+        return self.kind == CHAMFER
+
+    def swap(self, names):
+        """Move each named chamfer's first distance (or its angle) onto the
+        edge's other face."""
+        for row in self.rows:
+            if row.name not in names:
+                continue
+            faces = geometry.adjacent_faces(self.shape, row.edge)
+            if len(faces) != 2:
+                continue
+            now = self.first_face(row)
+            row.first = geometry.first_point(self.shape, row.edge, faces[1 - now])
+
+    def first_face(self, row):
+        """Which of the edge's two faces (0 or 1) takes the row's first distance."""
+        if row.first is None:
+            return 0
+        import Part
+
+        faces = geometry.adjacent_faces(self.shape, row.edge)
+        if len(faces) != 2:
+            return 0
+        mark = Part.Vertex(row.first)
+        return 0 if faces[0].distToShape(mark)[0] <= faces[1].distToShape(mark)[0] else 1
+
+    def first_face_name(self, row):
+        faces = geometry.adjacent_faces(self.shape, row.edge)
+        if len(faces) != 2:
+            return None
+        face = faces[self.first_face(row)]
+        for index, candidate in enumerate(self.shape.Faces, start=1):
+            if candidate.isSame(face):
+                return "Face%d" % index
+        return None
+
+    def angles(self):
+        """Each chamfer's angle when they are asked by angle, for the object."""
+        if not self.chamfers or self.mode != ANGLE:
+            return None
+        return [DEFAULT_ANGLE if row.angle is None else row.angle for row in self.rows]
+
     def add_chains(self):
         """Extend every row to its whole tangent chain. Returns the names added."""
         added = []
@@ -89,11 +164,37 @@ class Model:
                 if self.add(name, row.radius):
                     self.rows[-1].end = row.end
                     self.rows[-1].law = row.law
+                    self.rows[-1].other = row.other
+                    self.rows[-1].angle = row.angle
+                    # The run's faces are the same faces: the point still
+                    # lies on the first one.
+                    self.rows[-1].first = row.first
                     added.append(name)
         return added
 
     def specs(self):
+        if self.chamfers:
+            return [(row.edge, self._chamfer(row)) for row in self.rows]
         return [row.spec(self.section) for row in self.rows]
+
+    def _chamfer(self, row):
+        try:
+            return row.chamfer(self.shape, self.mode)
+        except ValueError:
+            return geometry.Chamfer(row.radius)  # problems() says why
+
+    def problems(self):
+        """Rows that cannot be sized as typed: an angle that never meets the
+        other face. One line each."""
+        if not self.chamfers:
+            return []
+        lines = []
+        for row in self.rows:
+            try:
+                row.chamfer(self.shape, self.mode)
+            except ValueError as exc:
+                lines.append("%s: %s." % (row.name, exc))
+        return lines
 
     def limits(self):
         """The largest radius each row can take, the edges taken together.
@@ -107,6 +208,10 @@ class Model:
 
         specs = self.specs()
         others = [row.edge for row in self.rows]
+        if self.chamfers:
+            return [feasibility.max_radius(
+                self.shape, spec[0], others,
+                geometry.chamfer_faces(self.shape, spec[0], spec[1])) for spec in specs]
         proven = self._proven.get(self.shape.hashCode(), {})
         limits = []
         for row, spec in zip(self.rows, specs, strict=True):
@@ -142,6 +247,8 @@ class Model:
         """Why each row does or does not fit: one line per row that does not."""
         from freecad.blend import diagnosis
 
+        if self.chamfers:
+            return []  # the diagnosis measures a rolling ball
         found = diagnosis.diagnose(self.shape, self.specs(), failed)
         return diagnosis.summary(found, self.names())
 
@@ -162,14 +269,23 @@ class Model:
         return report
 
     def _key(self, mode):
-        rows = [(r.name, r.radius, r.end, r.law) for r in self.rows]
-        return repr((self.shape.hashCode(), rows, self.section, self.accepted, mode))
+        rows = [(r.name, r.radius, r.end, r.law, r.other, r.angle,
+                 None if r.first is None else tuple(r.first)) for r in self.rows]
+        return repr((self.shape.hashCode(), rows, self.kind, self.mode, self.section,
+                     self.accepted, mode))
 
     def _check(self, mode):
         from freecad.blend import bridge, isolation, strategies, validate
 
         if not self.rows:
             return Report(None, [], [], "Pick at least one edge.")
+        if self.problems():
+            return Report(None, [], self.names(), "\n".join(self.problems()))
+        if self.chamfers:
+            # No bridges or suggestions for chamfers yet: what the solver
+            # tried, and pre-flight's reason, say why.
+            result, attempts = isolation.choose(self.shape, self.specs(), mode)
+            return Report(result, attempts, self.names())
         if self.accepted:
             chosen = bridge.accepted(self.shape, self.specs(), self.accepted)
             if chosen is None:
@@ -209,7 +325,17 @@ class Model:
 
     def write_to(self, blend):
         """Store the rows on an AdvancedBlend (its next recompute builds them)."""
+        from freecad.blend import advanced
+
         blend.Edges = (self.base, self.names())
+        if self.chamfers:
+            blend.Kind = advanced.KINDS[1]
+            specs = self.specs()
+            advanced.write_chamfers(blend, self.shape, [s[1] for s in specs],
+                                    [s[0] for s in specs], self.angles())
+            blend.Accept = ""
+            return
+        blend.Kind = advanced.KINDS[0]
         blend.Radii = [row.radius for row in self.rows]
         blend.EndRadii = [row.end if row.end is not None else row.radius
                           for row in self.rows]
@@ -317,9 +443,21 @@ def _number(name):
 class TaskPanel:
     """Qt face of the model. Created only with the GUI up."""
 
-    COLUMNS = ("Edge", "Radius", "End radius", "Law (t:radius, ...)", "Up to")
+    #: Each column's key and heading: a fillet's, and a chamfer's per mode.
+    COLUMNS = (("name", "Edge"), ("radius", "Radius"), ("end", "End radius"),
+               ("law", "Law (t:radius, ...)"), ("limit", "Up to"))
+    CHAMFER_COLUMNS = {
+        EQUAL: (("name", "Edge"), ("radius", "Distance"), ("limit", "Up to")),
+        TWO: (("name", "Edge"), ("radius", "Distance"), ("other", "Other face"),
+              ("limit", "Up to")),
+        ANGLE: (("name", "Edge"), ("radius", "Distance"), ("angle", "Angle (deg)"),
+                ("limit", "Up to")),
+    }
     SECTIONS = ((geometry.CIRCULAR, "Circular (rolling ball)"),
                 (geometry.G2, "Smooth (G2, curvature-continuous)"))
+    KINDS = ((FILLET, "Fillet (rounded)"), (CHAMFER, "Chamfer (cut flat)"))
+    MODES = ((EQUAL, "Equal distance"), (TWO, "Two distances"),
+             (ANGLE, "Distance and angle"))
 
     def __init__(self, model, blend=None):
         from PySide import QtWidgets
@@ -327,11 +465,23 @@ class TaskPanel:
         self.model = model
         self.blend = blend  # an AdvancedBlend being edited, or None
         self.form = QtWidgets.QWidget()
-        self.form.setWindowTitle("Blend")
+        self.form.setWindowTitle("Chamfer" if model.chamfers else "Blend")
         layout = QtWidgets.QVBoxLayout(self.form)
 
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(QtWidgets.QLabel("Radius for all:"))
+        row.addWidget(QtWidgets.QLabel("Kind:"))
+        self.kind = QtWidgets.QComboBox()
+        self.kind.setObjectName("BlendKind")
+        for key, label in self.KINDS:
+            self.kind.addItem(label, key)
+        self.kind.setCurrentIndex(1 if model.chamfers else 0)
+        self.kind.currentIndexChanged.connect(self._set_kind)
+        row.addWidget(self.kind)
+        layout.addLayout(row)
+
+        row = QtWidgets.QHBoxLayout()
+        self.all_label = QtWidgets.QLabel()
+        row.addWidget(self.all_label)
         self.all = QtWidgets.QDoubleSpinBox()
         self.all.setDecimals(3)
         self.all.setRange(0.001, 10000)
@@ -341,7 +491,9 @@ class TaskPanel:
         row.addWidget(self.all)
         layout.addLayout(row)
 
-        row = QtWidgets.QHBoxLayout()
+        self.section_row = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(self.section_row)
+        row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(QtWidgets.QLabel("Cross-section:"))
         self.section = QtWidgets.QComboBox()
         self.section.setObjectName("BlendSection")
@@ -350,11 +502,23 @@ class TaskPanel:
         self.section.setCurrentIndex(1 if model.section == geometry.G2 else 0)
         self.section.currentIndexChanged.connect(self._set_section)
         row.addWidget(self.section)
-        layout.addLayout(row)
+        layout.addWidget(self.section_row)
+
+        self.mode_row = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(self.mode_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QtWidgets.QLabel("Sized by:"))
+        self.mode = QtWidgets.QComboBox()
+        self.mode.setObjectName("BlendChamferMode")
+        for key, label in self.MODES:
+            self.mode.addItem(label, key)
+        self.mode.setCurrentIndex([k for k, _ in self.MODES].index(model.mode))
+        self.mode.currentIndexChanged.connect(self._set_mode)
+        row.addWidget(self.mode)
+        layout.addWidget(self.mode_row)
 
         self.table = QtWidgets.QTableWidget(0, len(self.COLUMNS))
         self.table.setObjectName("BlendEdges")
-        self.table.setHorizontalHeaderLabels(self.COLUMNS)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.cellChanged.connect(self._edited)
@@ -366,12 +530,17 @@ class TaskPanel:
             ("Add selected", self._add_selected, "BlendAddSelected"),
             ("Whole smooth run", self._add_chains, "BlendAddChain"),
             ("Remove", self._remove, "BlendRemove"),
+            ("Swap faces", self._swap, "BlendSwap"),
             ("Check", self.check, "BlendCheck"),
         ):
             button = QtWidgets.QPushButton(label)
             button.setObjectName(name)
             button.clicked.connect(slot)
             buttons.addWidget(button)
+            if name == "BlendSwap":
+                button.setToolTip("Put the selected chamfers' first distance (or "
+                                  "angle) on the edge's other face")
+                self.swap_button = button
         layout.addLayout(buttons)
 
         self.status = QtWidgets.QPlainTextEdit()
@@ -407,7 +576,7 @@ class TaskPanel:
         self._waiting = None  # a Report whose suggestions are on their way
 
         self._filling = False
-        self._fill()
+        self._show_kind()
         if blend is not None:
             # Edges are picked on the base, so show it while editing.
             self._swap_visibility(editing=True)
@@ -422,33 +591,85 @@ class TaskPanel:
 
     # --- table ---------------------------------------------------------------
 
+    def _columns(self):
+        if self.model.chamfers:
+            return self.CHAMFER_COLUMNS[self.model.mode]
+        return self.COLUMNS
+
+    def _show_kind(self):
+        """Show what the kind and mode need: the section for a fillet, how a
+        chamfer is sized and its swap for a chamfer, and the table's columns."""
+        chamfers = self.model.chamfers
+        self.section_row.setVisible(not chamfers)
+        self.mode_row.setVisible(chamfers)
+        self.swap_button.setVisible(chamfers and self.model.mode != EQUAL)
+        self.all_label.setText("Distance for all:" if chamfers else "Radius for all:")
+        columns = self._columns()
+        self.table.setColumnCount(len(columns))
+        self.table.setHorizontalHeaderLabels([heading for _, heading in columns])
+        if chamfers:
+            self.offers.setVisible(False)
+        self._fill()
+
+    @staticmethod
+    def _cell(row, key, limit, mode):
+        if key == "name":
+            return row.name
+        if key == "radius":
+            return "%.3f" % row.radius
+        if key == "end":
+            return "" if row.end is None else "%.3f" % row.end
+        if key == "law":
+            return geometry.Law(row.law).format() if row.law else ""
+        if key == "other":
+            return "%.3f" % (row.radius if row.other is None else row.other)
+        if key == "angle":
+            return "%g" % (DEFAULT_ANGLE if row.angle is None else row.angle)
+        return "%.3f" % limit
+
     def _fill(self):
         from PySide import QtCore, QtWidgets
 
         self._filling = True
         limits = self.model.limits()
+        columns = self._columns()
         self.table.setRowCount(len(self.model.rows))
         for i, (row, limit) in enumerate(zip(self.model.rows, limits, strict=True)):
-            law = geometry.Law(row.law).format() if row.law else ""
-            cells = (row.name, "%.3f" % row.radius,
-                     "" if row.end is None else "%.3f" % row.end, law,
-                     "%.3f" % limit)
-            for column, text in enumerate(cells):
-                item = QtWidgets.QTableWidgetItem(text)
-                if column in (0, 4):
+            largest = row.largest
+            if self.model.chamfers:
+                largest = geometry.largest((row.edge, self.model._chamfer(row)))
+            for column, (key, _) in enumerate(columns):
+                item = QtWidgets.QTableWidgetItem(self._cell(row, key, limit, self.model.mode))
+                if key in ("name", "limit"):
                     item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEditable)
-                if column == 4 and row.largest > limit:
+                if key == "limit" and largest > limit:
                     item.setForeground(QtCore.Qt.red)
                 self.table.setItem(i, column, item)
         self.table.resizeColumnsToContents()
         self._filling = False
 
     def _edited(self, i, column):
-        if self._filling or column not in (1, 2, 3):
+        columns = self._columns()
+        if self._filling or column >= len(columns) or columns[column][0] in ("name", "limit"):
             return
+        key = columns[column][0]
         text = self.table.item(i, column).text().strip()
         row = self.model.rows[i]
-        if column == 3:
+        if key in ("other", "angle"):
+            try:
+                value = float(text) if text else None
+            except ValueError:
+                value = None
+            if key == "other":
+                row.other = value if value is None or value > 0 else None
+            else:
+                row.angle = value if value is None or 0 < value < 180 else None
+            self._fill()
+            problems = self.model.problems()
+            if problems:
+                self.status.setPlainText("\n".join(problems))
+            return
+        if key == "law":
             try:
                 law = geometry.Law.parse(text)
             except ValueError:
@@ -461,14 +682,34 @@ class TaskPanel:
             value = float(text) if text else None
         except ValueError:
             value = None
-        if column == 1 and value is not None and value > 0:
+        if key == "radius" and value is not None and value > 0:
             row.radius = value
-        elif column == 2:
+        elif key == "end":
             row.end = value if value is None or value > 0 else None
         self._fill()
 
     def _set_section(self, index):
         self.model.section = self.section.itemData(index)
+
+    def _set_kind(self, index):
+        self.model.kind = self.kind.itemData(index)
+        self.model.accepted = ""
+        self.form.setWindowTitle("Chamfer" if self.model.chamfers else "Blend")
+        self._offer([])
+        self._show_kind()
+
+    def _set_mode(self, index):
+        self.model.mode = self.mode.itemData(index)
+        self._show_kind()
+
+    def _swap(self):
+        names = {self.model.rows[i.row()].name for i in self.table.selectedIndexes()}
+        if not names:
+            self.status.setPlainText("Pick the rows to swap in the table first.")
+            return
+        self.model.swap(names)
+        self._fill()
+        self._highlight_rows()
 
     def _set_all(self, value):
         self.model.set_all(value)
@@ -498,8 +739,12 @@ class TaskPanel:
         self._fill()
 
     def _highlight_rows(self):
-        names = [self.model.rows[i.row()].name for i in self.table.selectedIndexes()
-                 if i.row() < len(self.model.rows)]
+        rows = {i.row() for i in self.table.selectedIndexes() if i.row() < len(self.model.rows)}
+        names = [self.model.rows[i].name for i in sorted(rows)]
+        if self.model.chamfers and self.model.mode != EQUAL:
+            # And the face each one's first distance runs along.
+            names += [n for i in sorted(rows)
+                      if (n := self.model.first_face_name(self.model.rows[i]))]
         self._select(sorted(set(names)))
 
     def _select(self, names):
@@ -557,7 +802,8 @@ class TaskPanel:
         self.suggestions.clear()
         for suggestion in self._offered:
             self.suggestions.addItem("%s  %s" % (suggestion.recipe, suggestion.text))
-        self.offers.setVisible(bool(self._offered) or bool(self.model.accepted))
+        self.offers.setVisible((bool(self._offered) or bool(self.model.accepted))
+                               and not self.model.chamfers)
 
     def _preview(self, index):
         """Ghost what the suggestion changes over the part, in the 3D view only."""
@@ -603,14 +849,16 @@ class TaskPanel:
         if not report.ok:
             return False  # keep the panel open, with the reason showing
         doc = self.model.base.Document
-        doc.openTransaction("Blend edges")
+        doc.openTransaction("Chamfer edges" if self.model.chamfers else "Blend edges")
         if self.blend is None:
             from freecad.blend import feature
 
             native = FreeCAD.ParamGet(
                 "User parameter:BaseApp/Preferences/Mod/Blend").GetBool("PreferNative", True)
             feature.write(doc, self.model.base, self.model.specs(), report.attempts,
-                          native=native, accept=self.model.accepted)
+                          name="Chamfer" if self.model.chamfers else "Blend",
+                          native=native, accept=self.model.accepted,
+                          angles=self.model.angles())
         else:
             self.model.write_to(self.blend)
             doc.recompute()
@@ -665,10 +913,10 @@ def _unghost(handle):
         pass
 
 
-def open_for(base, names, radius):
+def open_for(base, names, radius, kind=FILLET):
     import FreeCADGui
 
-    panel = TaskPanel(Model(base, names, radius))
+    panel = TaskPanel(Model(base, names, radius, kind))
     FreeCADGui.Control.showDialog(panel)
     return panel
 
@@ -689,6 +937,8 @@ def model_for(blend):
         found = [(i, e) for i, n in enumerate(names)
                  if (e := advanced._by_name(base.Shape, n)) is not None]
     model = Model(base, [])
+    if advanced.is_chamfer(blend):
+        return _chamfer_model(model, blend, found)
     ends = list(blend.EndRadii)
     laws = list(getattr(blend, "Laws", []))
     model.section = geometry.G2 if getattr(blend, "Section", "") == "Smooth (G2)" \
@@ -704,6 +954,30 @@ def model_for(blend):
         law = geometry.Law.parse(laws[i]) if i < len(laws) else None
         row.law = law.points if law else None
     model.accepted = getattr(blend, "Accept", "")
+    return model
+
+
+def _chamfer_model(model, blend, found):
+    model.kind = CHAMFER
+    others = list(getattr(blend, "OtherDistances", []))
+    angles = list(getattr(blend, "Angles", []))
+    firsts = list(getattr(blend, "FirstFaces", []))
+    if any(angles):
+        model.mode = ANGLE
+    elif any(abs(o - d) > 1e-12 for o, d in zip(others, blend.Radii, strict=False)):
+        model.mode = TWO
+    for i, edge in found:
+        if not model.add(model._name(edge)):
+            continue
+        row = model.rows[-1]
+        if i < len(blend.Radii):
+            row.radius = blend.Radii[i]
+        if i < len(others):
+            row.other = others[i]
+        if i < len(angles) and angles[i]:
+            row.angle = angles[i]
+        if i < len(firsts) and firsts[i].Length > 0:
+            row.first = firsts[i]
     return model
 
 

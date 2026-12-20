@@ -24,6 +24,13 @@ So the first job here is not exotic geometry. It is honesty.
   largest radius each edge can take, shown in red when exceeded. *Whole smooth
   run* adds every edge that carries on without a corner. *Check* says whether
   the blend works, and if not, which edges are too big and by how much.
+- **Chamfers.** *Chamfer edges* opens the same panel on chamfers (or switch
+  *Kind* there): an equal distance, two distances, or a distance and an angle.
+  *Swap faces* moves the first distance to the edge's other face, and the face
+  it runs along is highlighted with the edge. Each distance stays on the face
+  it was asked for when an upstream change reorders the faces, where stock
+  `Part::Chamfer` swaps them without a word. Checked before and after it is
+  built as fillets are; a plain one is written as a native `Part::Chamfer`.
 - **Pre-flight and diagnosis.** Measures how far each blend can reach across
   its faces, says what is in the way (a hole, another blend, the face's edge, a
   sliver) and the largest radius that fits, before OCCT is asked.
@@ -95,9 +102,10 @@ The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 
 ### Chamfers
 
-Not made by this tool yet. Its pre-flight and validator know them
-(`geometry.Chamfer`), and their baseline is measured first, as the fillets'
-was:
+Made with the panel (above) by OCCT's chamfer, in the same strategies as
+fillets; the bridges and the surface builder are fillets' only, for now. The
+pre-flight and validator know them (`geometry.Chamfer`), and their baseline
+was measured first, as the fillets' was:
 
 ```bash
 python -I corpus/run.py --chamfer
@@ -108,7 +116,9 @@ stock's fillet of the same edges (`corpus/CHAMFER-RESULTS.md`). On 26.3, of
 the 86 a chamfer can express: 38 valid, 11 silently invalid (10 on 1.1.1), 37
 failed. They fail where the fillet builds on 13: tangent chains, shallow
 creases, a pipe cross. This tool's checks catch all 11 bad ones (10 on 1.1.1),
-and neither refuse nor reject any good one.
+and neither refuse nor reject any good one. Built by this tool instead, every
+one stock builds validly builds validly, and none of stock's invalid ones is
+handed back.
 
 ## Demo
 

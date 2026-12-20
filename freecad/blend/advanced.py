@@ -19,19 +19,33 @@ from freecad.blend import geometry
 
 TYPE = "Blend::AdvancedBlend"
 SECTIONS = ["Circular", "Smooth (G2)"]
+KINDS = ["Fillet", "Chamfer"]
 SAMPLES = 5
 
 
-def create(doc, base, specs, attempts=None, name="Blend", accept=""):
+def create(doc, base, specs, attempts=None, name="Blend", accept="", angles=None):
     """Add an AdvancedBlend over ``base`` for ``specs``. Returns the object.
 
     Opened without this addon it is a plain ``Part::FeaturePython`` whose shape
     is stored in the file, so the geometry survives anywhere. ``accept`` is an
-    approximate bridge the person chose (see ``bridge.accepted``).
+    approximate bridge the person chose (see ``bridge.accepted``). For
+    chamfers, ``angles`` gives each one asked for by distance and angle its
+    angle in degrees (0 for one asked by distances), kept so the second
+    distance follows the faces when an upstream change turns them.
     """
     obj = doc.addObject("Part::FeaturePython", name)
     AdvancedBlend(obj)
     obj.Edges = (base, [_edge_name(base.Shape, spec[0]) for spec in specs])
+    if specs and all(geometry.is_chamfer(spec) for spec in specs):
+        obj.Kind = KINDS[1]
+        write_chamfers(obj, base.Shape, [spec[1] for spec in specs],
+                       [spec[0] for spec in specs], angles)
+        if attempts:
+            obj.Strategy = attempts[-1].name
+        obj.Accept = accept
+        _attach_view(obj)
+        doc.recompute()
+        return obj
     obj.Radii = [geometry.radii(spec)[0] for spec in specs]
     obj.EndRadii = [geometry.radii(spec)[1] for spec in specs]
     obj.Laws = [spec[1].format() if geometry.is_law(spec) else "" for spec in specs]
@@ -43,6 +57,28 @@ def create(doc, base, specs, attempts=None, name="Blend", accept=""):
     _attach_view(obj)
     doc.recompute()
     return obj
+
+
+def write_chamfers(obj, shape, chamfers, edges, angles=None):
+    """Store chamfers on ``obj``: each distance, the other face's distance (or
+    its angle), and a point on the face the first one is on."""
+    angles = list(angles or [0.0] * len(chamfers))
+    obj.Radii = [c.distance for c in chamfers]
+    obj.EndRadii = [c.distance for c in chamfers]
+    obj.OtherDistances = [c.other for c in chamfers]
+    obj.Angles = angles
+    obj.Laws = [""] * len(chamfers)
+    points = []
+    for chamfer, edge in zip(chamfers, edges, strict=True):
+        point = chamfer.first
+        if point is None and edge is not None:
+            point = geometry.first_point(shape, edge)
+        points.append(point if point is not None else _origin())
+    obj.FirstFaces = points
+
+
+def is_chamfer(obj):
+    return getattr(obj, "Kind", KINDS[0]) == KINDS[1]
 
 
 def _edge_name(shape, edge):
@@ -90,6 +126,19 @@ class AdvancedBlend:
                             "Cross-section: a rolling ball, or curvature-continuous (G2)")
             obj.Section = SECTIONS
             obj.Section = SECTIONS[0]
+        if "Kind" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyEnumeration", "Kind", "Blend",
+                            "A fillet (rounded), or a chamfer (cut flat)")
+            obj.Kind = KINDS
+            obj.Kind = KINDS[0]
+        add("App::PropertyFloatList", "OtherDistances",
+            "Chamfer: the distance along each edge's other face; Radii is along "
+            "the face FirstFaces marks")
+        add("App::PropertyFloatList", "Angles",
+            "Chamfer: degrees from the first face, in place of OtherDistances; "
+            "0 uses OtherDistances")
+        add("App::PropertyVectorList", "FirstFaces",
+            "Chamfer: a point on the face each edge's first distance runs along", 2)
         add("App::PropertyString", "Strategy",
             "Strategy that built the last result; tried first next time", 1)
         add("App::PropertyString", "Diagnostics", "What happened on the last recompute", 1)
@@ -124,7 +173,7 @@ class AdvancedBlend:
         base, names = _link(obj)
         shape = base.Shape
         edges, notes, recovered = resolve(shape, names, obj.Fingerprints)
-        specs = _specs(obj, edges)
+        specs = _specs(obj, edges, shape)
 
         if getattr(obj, "Accept", ""):
             self._accepted(obj, shape, specs, names, edges, recovered, notes)
@@ -185,7 +234,9 @@ def _link(obj):
     return base, list(names)
 
 
-def _specs(obj, edges):
+def _specs(obj, edges, shape=None):
+    if is_chamfer(obj):
+        return _chamfer_specs(obj, edges, shape)
     radii = list(obj.Radii)
     ends = list(obj.EndRadii) or radii
     laws = list(getattr(obj, "Laws", []))
@@ -203,6 +254,23 @@ def _specs(obj, edges):
             specs.append((edge, law))
         else:
             specs.append((edge, r1) if abs(r1 - r2) < 1e-12 else (edge, r1, r2))
+    return specs
+
+
+def _chamfer_specs(obj, edges, shape):
+    distances = list(obj.Radii)
+    others = list(getattr(obj, "OtherDistances", [])) or distances
+    angles = list(getattr(obj, "Angles", []))
+    firsts = list(getattr(obj, "FirstFaces", []))
+    specs = []
+    for (index, edge) in edges:
+        d = distances[index] if index < len(distances) else distances[-1]
+        other = others[index] if index < len(others) else d
+        angle = angles[index] if index < len(angles) else 0.0
+        if angle and shape is not None:
+            other = geometry.by_angle(shape, edge, d, angle)
+        first = firsts[index] if index < len(firsts) and firsts[index].Length > 0 else None
+        specs.append((edge, geometry.Chamfer(d, other, first)))
     return specs
 
 

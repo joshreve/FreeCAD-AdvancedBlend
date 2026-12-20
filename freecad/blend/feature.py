@@ -24,12 +24,14 @@ from freecad.blend import geometry
 NATIVE_STRATEGY = "all_at_once"
 
 
-def write(doc, base, specs, attempts, name="Blend", native=True, accept=""):
+def write(doc, base, specs, attempts, name="Blend", native=True, accept="", angles=None):
     """Store a solved blend. Returns the created object.
 
-    ``specs`` is the ``(edge, radius)`` or ``(edge, r1, r2)`` list;
-    ``attempts`` the solver's record. ``accept`` names an approximate bridge
-    the person chose (``bridge.MAKERS``), which only an AdvancedBlend can hold.
+    ``specs`` is the ``(edge, radius)`` or ``(edge, r1, r2)`` list, or the
+    ``(edge, Chamfer)`` one; ``attempts`` the solver's record. ``accept``
+    names an approximate bridge the person chose (``bridge.MAKERS``), which
+    only an AdvancedBlend can hold. ``angles``: a chamfer's, per edge (see
+    ``advanced.create``); a native ``Part::Chamfer`` keeps only distances.
     """
     strategy = attempts[-1].name if attempts else None
 
@@ -38,7 +40,8 @@ def write(doc, base, specs, attempts, name="Blend", native=True, accept=""):
     else:
         from freecad.blend import advanced
 
-        obj = advanced.create(doc, base, specs, attempts, name, accept=accept)
+        obj = advanced.create(doc, base, specs, attempts, name, accept=accept,
+                              angles=angles)
     _hide(base)
     return obj
 
@@ -57,11 +60,17 @@ def _edge_index(base, edge):
 
 
 def _native_fillet(doc, base, specs, name):
-    """A real Part::Fillet - parametric, and readable by stock FreeCAD."""
-    fillet = doc.addObject("Part::Fillet", name)
+    """A real Part::Fillet - parametric, and readable by stock FreeCAD. For
+    chamfers a Part::Chamfer, each edge's two distances in the order it gives
+    them to the edge's faces, so each lands on the face it was asked for."""
+    chamfer = bool(specs) and all(geometry.is_chamfer(spec) for spec in specs)
+    fillet = doc.addObject("Part::Chamfer" if chamfer else "Part::Fillet", name)
     fillet.Base = base
     fillet.Edges = [
-        (_edge_index(base, spec[0]),) + tuple(geometry.radii(spec)) for spec in specs
+        (_edge_index(base, spec[0]),)
+        + tuple(geometry.chamfer_faces(base.Shape, spec[0], spec[1]) if chamfer
+                else geometry.radii(spec))
+        for spec in specs
     ]
     doc.recompute()
     return fillet
@@ -109,14 +118,15 @@ def expand(blend):
 
     base, names = advanced._link(blend)
     edges, _notes, _recovered = advanced.resolve(base.Shape, names, blend.Fingerprints)
-    specs = advanced._specs(blend, edges)
+    specs = advanced._specs(blend, edges, base.Shape)
     if any(geometry.is_law(spec) for spec in specs):
         return None, "a radius law or G2 section has no stock counterpart"
     doc = blend.Document
-    fillet = _native_fillet(doc, base, specs, blend.Name + "Fillet")
+    kind = "Part::Chamfer" if advanced.is_chamfer(blend) else "Part::Fillet"
+    fillet = _native_fillet(doc, base, specs, blend.Name + kind[6:])
     if "Invalid" in fillet.State or not fillet.Shape.isValid():
         doc.removeObject(fillet.Name)
-        return None, "a Part::Fillet with the same edges does not build a valid result"
+        return None, "a %s with the same edges does not build a valid result" % kind
     for parent in blend.InList:
         parent.replaceObject(blend, fillet)
     label = blend.Label
@@ -144,7 +154,7 @@ def _fillet_before_feature(blend):
         return None
     prior = base.Base
     edges, _notes, _recovered = advanced.resolve(base.Shape, names, blend.Fingerprints)
-    specs = advanced._specs(blend, edges)
+    specs = advanced._specs(blend, edges, base.Shape)
     if any(geometry.is_law(spec) for spec in specs):
         return None
     moved = []

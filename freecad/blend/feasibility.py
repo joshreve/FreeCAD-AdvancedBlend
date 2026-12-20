@@ -63,11 +63,17 @@ def _neighbour_bound(shape, edge, others, chamfer=False):
     their angle, so its reach is 1. It runs on over a shallow crease as a
     fillet does (stock's chamfers a roof's eave past its first flat). Where
     two chamfers meet at a corner they take ``d * cot(b / 2)`` of each other,
-    as fillets do: the same offset lines.
+    as fillets do: the same offset lines. ``chamfer`` may be the ``(d1, d2)``
+    a chamfer takes on the edge's two faces (``geometry.chamfer_faces``): a
+    neighbour along the face with the shorter distance is reached only that
+    far, and the bound is on the longer one.
     """
     bound = None
     reach = 1.0 if chamfer else _reach(shape, edge)
     faces = geometry.adjacent_faces(shape, edge)
+    shares = (1.0, 1.0)
+    if isinstance(chamfer, tuple) and len(faces) == 2 and max(chamfer) > 0:
+        shares = tuple(d / max(chamfer) for d in chamfer)
     for other in shape.Edges:
         if other.isSame(edge) or geometry.is_degenerate(other):
             continue
@@ -79,7 +85,9 @@ def _neighbour_bound(shape, edge, others, chamfer=False):
             continue
         room = _room(shape, edge, other, faces, others)
         filleted = others is not None and any(o.isSame(other) for o in others)
-        limit = room / (_corner_reach(edge, other) if filleted else reach)
+        share = next((s for s, f in zip(shares, faces, strict=False)
+                      if any(e.isSame(other) for e in f.Edges)), 1.0)
+        limit = room / ((_corner_reach(edge, other) if filleted else reach) * share)
         bound = limit if bound is None else min(bound, limit)
     return bound
 
@@ -238,7 +246,8 @@ def check(shape, specs):
             })
             continue
 
-        limit = max_radius(shape, edge, others, chamfer)
+        limit = max_radius(shape, edge, others,
+                           geometry.chamfer_faces(shape, edge, spec[1]) if chamfer else False)
 
         if radius > limit:
             refusals.append({

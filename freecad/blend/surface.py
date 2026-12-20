@@ -165,6 +165,12 @@ def runs_on(shape, specs):
             for other in _runs_into(shape, edge, vertex):
                 if any(other.isSame(s[0]) for s in out):
                     continue
+                if geometry.is_chamfer(spec):
+                    # The same chamfer on: its ``first`` point still tells
+                    # the faces apart, the run's faces being the same ones.
+                    out.append((other, spec[1]))
+                    frontier.append(out[-1])
+                    continue
                 size = _size_at(spec, vertex.Point)
                 added = ((other, geometry.Law([(0.0, size)], spec[1].section))
                          if geometry.is_law(spec) else (other, size))

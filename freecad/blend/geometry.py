@@ -132,26 +132,124 @@ def is_law(spec):
 class Chamfer:
     """A chamfer's size, in a spec's radius place: ``(edge, Chamfer(2.0))``.
 
-    ``distance`` is how far it cuts back along each face from the edge. Its
-    section is a straight line where a fillet's is an arc, so it meets each
-    face ``distance`` away whatever the faces' angle, and takes a triangle.
+    ``distance`` is how far it cuts back along one face from the edge, and
+    ``other`` along the other face (the same when not given). Its section is a
+    straight line where a fillet's is an arc, so it meets each face its
+    distance away whatever the faces' angle, and takes a triangle.
+
+    Which face takes ``distance``: the one ``first`` lies on, a point on it
+    near the edge (``first_point``). OCCT, and so ``Part::Chamfer``, give the
+    first distance to the edge's first face in its ancestor order, which an
+    upstream change or an earlier pass can reorder, swapping a 1 x 3 chamfer
+    into a 3 x 1 without a word; ``chamfer_faces`` puts it back. Without
+    ``first``, the edge's first face, as stock does.
     """
 
-    def __init__(self, distance):
+    def __init__(self, distance, other=None, first=None):
         self.distance = float(distance)
+        self.other = self.distance if other is None else float(other)
+        self.first = first
+
+    @property
+    def equal(self):
+        return abs(self.distance - self.other) < 1e-12
+
+    def _key(self):
+        first = None if self.first is None or self.equal else \
+            tuple(round(c, 9) for c in self.first)
+        return (self.distance, self.other, first)
 
     def __repr__(self):
-        return "Chamfer(%r)" % self.distance
+        if self.equal:
+            return "Chamfer(%r)" % self.distance
+        return "Chamfer(%r, %r)" % (self.distance, self.other)
 
     def __eq__(self, other):
-        return isinstance(other, Chamfer) and self.distance == other.distance
+        return isinstance(other, Chamfer) and self._key() == other._key()
 
     def __hash__(self):
-        return hash(("chamfer", self.distance))
+        return hash(("chamfer",) + self._key())
 
 
 def is_chamfer(spec):
     return len(spec) == 2 and isinstance(spec[1], Chamfer)
+
+
+def first_point(shape, edge, face=None):
+    """A point on ``face`` (the edge's first, by default) beside the middle of
+    ``edge``, to tell that face from the other one later (``Chamfer.first``)."""
+    import Part
+
+    faces = adjacent_faces(shape, edge)
+    if face is None:
+        if not faces:
+            return None
+        face = faces[0]
+    middle = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)
+    tangent = edge.tangentAt((edge.FirstParameter + edge.LastParameter) / 2)
+    try:
+        u, v = face.Surface.parameter(middle)
+        normal = face.normalAt(u, v)
+    except Exception:
+        return None
+    across = tangent.cross(normal)
+    if across.Length < 1e-12:
+        return None
+    across.normalize()
+    step = max(min(edge.Length, face.BoundBox.DiagonalLength) * 0.01, 1e-4)
+    best = None
+    for sign in (1, -1):
+        point = middle + across * (sign * step)
+        gap = face.distToShape(Part.Vertex(point))[0]
+        if best is None or gap < best[0]:
+            best = (gap, point)
+    return best[1]
+
+
+def chamfer_faces(shape, edge, chamfer):
+    """``(d1, d2)`` in the order OCCT gives them to ``edge``'s faces in
+    ``shape``: the distance ``first`` asks for on whichever face it lies on."""
+    if chamfer.equal or chamfer.first is None:
+        return chamfer.distance, chamfer.other
+    import Part
+
+    faces = adjacent_faces(shape, edge)
+    if len(faces) != 2:
+        return chamfer.distance, chamfer.other
+    mark = Part.Vertex(chamfer.first)
+    gaps = [face.distToShape(mark)[0] for face in faces]
+    if gaps[1] < gaps[0]:
+        return chamfer.other, chamfer.distance
+    return chamfer.distance, chamfer.other
+
+
+def swapped(chamfer, shape, edge):
+    """The same chamfer with its two distances on each other's faces."""
+    faces = adjacent_faces(shape, edge)
+    d1, d2 = chamfer_faces(shape, edge, chamfer)
+    if len(faces) != 2:
+        return Chamfer(chamfer.other, chamfer.distance)
+    # ``d1`` sits on faces[0]: swapped, faces[0] takes ``d2``.
+    return Chamfer(d2, d1, first_point(shape, edge, faces[0]))
+
+
+def by_angle(shape, edge, distance, angle):
+    """The distance along the second face for a chamfer ``distance`` along
+    the first face at ``angle`` degrees to it, from the faces' own angle at
+    the middle of ``edge``: two sides and their angles make one triangle.
+    45 degrees on a box edge is an equal chamfer. Raises ``ValueError`` when
+    the line would never reach the second face."""
+    wedge = wedge_angle(shape, edge)
+    if wedge is None:
+        raise ValueError("the angle between this edge's faces cannot be measured")
+    theta = math.radians(angle)
+    far = math.pi - wedge - theta
+    if theta <= 0 or far <= math.radians(0.5):
+        raise ValueError(
+            "at %g degrees the chamfer would never meet the other face (the faces "
+            "meet at %.1f degrees, so it must be under %.1f)"
+            % (angle, math.degrees(wedge), math.degrees(math.pi - wedge)))
+    return distance * math.sin(theta) / math.sin(far)
 
 #: Edges shorter than this are degenerate (a cone's apex, a sphere's pole).
 DEGENERATE = 1e-7
@@ -164,8 +262,8 @@ def radii(spec):
     """``(r1, r2)`` for a spec: its radius at the start and at the end."""
     if is_law(spec):
         return spec[1].at(0.0), spec[1].at(1.0)
-    if is_chamfer(spec):
-        return spec[1].distance, spec[1].distance
+    if is_chamfer(spec):  # its two distances, one per face
+        return spec[1].distance, spec[1].other
     if len(spec) == 2:
         return spec[1], spec[1]
     return spec[1], spec[2]
@@ -317,10 +415,12 @@ def wedge_area(radius, angle):
     return radius * radius * (1.0 / math.tan(half) - (math.pi - 2 * half) / 2.0)
 
 
-def chamfer_area(distance, angle):
-    """Cross-section a chamfer of ``distance`` takes off (or adds to) a wedge of
-    ``angle``: the triangle with two sides ``distance`` along its faces."""
-    return 0.5 * distance * distance * math.sin(angle)
+def chamfer_area(distance, angle, other=None):
+    """Cross-section a chamfer of ``distance`` (and ``other`` along the second
+    face) takes off (or adds to) a wedge of ``angle``: the triangle with those
+    two sides along its faces."""
+    other = distance if other is None else other
+    return 0.5 * distance * other * math.sin(angle)
 
 
 def tangent_chain(shape, edge):

@@ -459,6 +459,30 @@ its length is not). Measured, 26.3:
   (10 on 1.1.1) all are rejected; of the 38 good ones none is refused or
   rejected; 20 refused up front, all where stock fails or is invalid. The
   run fails if any of those three counts is not 0.
+- **Chamfers, step 3: the panel and Part::Chamfer (2026-12-20).**
+  `Chamfer(distance, other, first)`: `other` along the second face,
+  `first` a point on the face `distance` runs along. OCCT (and so
+  `Part::Chamfer`, which has no flip) gives d1 to the edge's first ancestor
+  face, and that order changes when an upstream edit or an earlier pass
+  rebuilds the shape: the same box with its faces reversed turns a stock 3 x 1
+  into a 1 x 3 (`test_chamfer`). `geometry.chamfer_faces` orders the two for
+  the shape at hand, nearest face to `first`. Distance and angle is turned
+  into a second distance from the wedge (`geometry.by_angle`, law of sines:
+  `d sin t / sin(pi - a - t)`); the AdvancedBlend keeps the angle
+  (`Angles`) so it follows the faces. Pre-flight bounds each neighbour by
+  the distance on the face it lies on. Strategies: `build` sends chamfers to
+  `makeChamfer`, or a `Part::Chamfer` for mixed sizes; bridges and
+  `surface_built` are not applicable. Degenerate edges (a cone's apex) are
+  left out: `makeChamfer` raises "chamfer edge is degenerated" where
+  `makeFillet` passes them by. `surface.runs_on` carried a chamfer's run on as
+  a fillet (it copied only a size); it keeps the Chamfer now. The worker
+  carries a chamfer in its law's place. Panel: *Kind* (fillet or chamfer),
+  *Sized by* (equal, two distances, distance and angle), *Swap faces*, the
+  first face highlighted with the edge; no suggestions or diagnosis for
+  chamfers yet. Command *Chamfer edges*. Built by the tool over the corpus
+  (each case's edges as chamfers, in the worker): valid wherever stock's is
+  (38 on 26.3, 39 on 1.1.1), never one of stock's invalid ones; 19 refused
+  up front, all where stock fails.
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as

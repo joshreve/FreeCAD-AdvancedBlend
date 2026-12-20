@@ -52,14 +52,19 @@ def _shape(job):
 
 
 def decode_specs(shape, edges, radii, laws):
-    """Specs from the job's edge indices, radius pairs and laws."""
-    from freecad.blend.geometry import Law
+    """Specs from the job's edge indices, radius pairs and laws. A chamfer
+    travels in its law's place, as ``["chamfer", d1, d2, first]``."""
+    import FreeCAD
+    from freecad.blend.geometry import Chamfer, Law
 
     all_edges = shape.Edges
     laws = laws or [None] * len(edges)
     specs = []
     for i, (r1, r2), law in zip(edges, radii, laws, strict=True):
-        if law is not None:
+        if law is not None and law[0] == "chamfer":
+            first = FreeCAD.Vector(*law[3]) if law[3] is not None else None
+            specs.append((all_edges[i], Chamfer(law[1], law[2], first)))
+        elif law is not None:
             specs.append((all_edges[i], Law(law[0], law[1])))
         else:
             specs.append((all_edges[i], r1, r2) if r1 != r2 else (all_edges[i], r1))
@@ -74,9 +79,20 @@ def encode_specs(shape, specs):
     for spec in specs:
         edges.append(next(i for i, e in enumerate(shape.Edges) if e.isSame(spec[0])))
     radii = [list(geometry.radii(spec)) for spec in specs]
-    laws = [[spec[1].points, spec[1].section] if geometry.is_law(spec) else None
-            for spec in specs]
+    laws = [_law(spec) for spec in specs]
     return edges, radii, laws
+
+
+def _law(spec):
+    from freecad.blend import geometry
+
+    if geometry.is_law(spec):
+        return [spec[1].points, spec[1].section]
+    if geometry.is_chamfer(spec):
+        first = spec[1].first
+        return ["chamfer", spec[1].distance, spec[1].other,
+                None if first is None else [first.x, first.y, first.z]]
+    return None
 
 
 def _fault(exc):

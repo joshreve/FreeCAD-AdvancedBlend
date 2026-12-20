@@ -78,8 +78,15 @@ def build(shape, specs):
 
     Uniform radii go straight to ``makeFillet``. Mixed radii and tapers need
     per-edge radii, which only ``Part::Fillet`` reaches from Python, so they are
-    built by one in a hidden, temporary document.
+    built by one in a hidden, temporary document. Chamfers the same way, with
+    ``makeChamfer`` and ``Part::Chamfer``, their two distances put on the
+    faces they were asked for (``geometry.chamfer_faces``).
     """
+    chamfers = [geometry.is_chamfer(spec) for spec in specs]
+    if any(chamfers):
+        if not all(chamfers):
+            raise RuntimeError("fillets and chamfers are not built in one go")
+        return _chamfer(shape, specs)
     shapes = {geometry.radii(spec) for spec in specs}
     edges = [spec[0] for spec in specs]
     if len(shapes) == 1:
@@ -90,21 +97,41 @@ def build(shape, specs):
     return _part_fillet(shape, specs)
 
 
-def _part_fillet(shape, specs):
+def _chamfer(shape, specs):
+    # A cone's apex or a sphere's pole has nothing to cut, and makeChamfer
+    # refuses it ("chamfer edge is degenerated") where makeFillet passes by.
+    specs = [spec for spec in specs if not _degenerate(spec[0])]
+    if not specs:
+        return None
+    sizes = [geometry.chamfer_faces(shape, spec[0], spec[1]) for spec in specs]
+    edges = [spec[0] for spec in specs]
+    if len(set(sizes)) == 1:
+        d1, d2 = sizes[0]
+        if d1 == d2:
+            return shape.makeChamfer(d1, edges)
+        return shape.makeChamfer(d1, d2, edges)
+    return _part_fillet(shape, specs, "Part::Chamfer", sizes)
+
+
+def _degenerate(edge):
+    return geometry.is_degenerate(edge) or getattr(edge, "Degenerated", False)
+
+
+def _part_fillet(shape, specs, kind="Part::Fillet", sizes=None):
     import FreeCAD
 
+    sizes = sizes or [geometry.radii(spec) for spec in specs]
     doc = FreeCAD.newDocument("BlendScratch", hidden=True, temp=True)
     try:
         base = doc.addObject("Part::Feature", "Base")
         base.Shape = shape
-        fillet = doc.addObject("Part::Fillet", "Fillet")
+        fillet = doc.addObject(kind, "Fillet")
         fillet.Base = base
-        fillet.Edges = [
-            (_index(shape, spec[0]),) + tuple(geometry.radii(spec)) for spec in specs
-        ]
+        fillet.Edges = [(_index(shape, spec[0]),) + tuple(size)
+                        for spec, size in zip(specs, sizes, strict=True)]
         doc.recompute()
         if "Invalid" in fillet.State or fillet.Shape.isNull():
-            raise RuntimeError("Part::Fillet could not build these radii")
+            raise RuntimeError("%s could not build these sizes" % kind)
         return fillet.Shape.copy()
     finally:
         FreeCAD.closeDocument(doc.Name)
@@ -229,7 +256,11 @@ def is_bridge(strategy):
 
 
 def applicable(strategy, specs):
-    """OCCT's fillet cannot express a radius law or a G2 section."""
+    """OCCT's fillet cannot express a radius law or a G2 section. Chamfers
+    are OCCT's to build, in the plain ways: the bridges and the surface
+    builder make fillets."""
+    if any(geometry.is_chamfer(spec) for spec in specs):
+        return not is_bridge(strategy) and not getattr(strategy, "builds_laws", False)
     if any(geometry.is_law(spec) for spec in specs):
         return getattr(strategy, "builds_laws", False)
     return True
