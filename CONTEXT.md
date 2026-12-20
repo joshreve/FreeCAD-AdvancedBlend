@@ -375,8 +375,11 @@ its length is not). Measured, 26.3:
   walls the same way (a ruled loft past the end: `MakeFilling` against a
   swept blend face is an access violation); a bridge's cliff profile too
   (square, it left a lump at one leaning end and a notch at the other, of
-  equal volume). Refused: a G2 concave foot of a spline into a boss (BOP
-  loses the wedge's piece at one end, cut or split).
+  equal volume). A G2 concave foot of a spline into a boss was refused: cut
+  at the first boss, BOP lost the whole sweep, at any order and up to a
+  fuzzy 1e-5; a fuzzy cut at 1e-4 keeps the right piece (8.077 of 10.687,
+  the pieces past the walls 1.241 and 1.370), so it is the last trim tried
+  (2026-12-19).
 - **Three walls, and runs (2026-12-19, #26).** An end of three or more
   walls is trimmed when they make a point (each on every other's kept
   side): behind all of them. Square, a point left a sliver (13 faces for

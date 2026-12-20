@@ -269,6 +269,51 @@ def test_an_open_spline_edge_ends_on_its_walls_as_occt_does(where):
     assert len(result.Faces) <= len(stock.Faces) + 1  # the swept blend's 3 pieces
 
 
+def _wavy_bosses(kind):
+    """The wavy wall with a boss at each end: its spline top (convex) or its
+    foot on a plate (concave) ends on the bosses' cylinders."""
+    import Part
+
+    import FreeCAD
+
+    v = FreeCAD.Vector
+    curve = Part.BSplineCurve()
+    curve.interpolate([v(0, 0, 0), v(10, 3, 0), v(20, -2, 0), v(30, 0, 0)])
+    outline = Part.Wire([curve.toShape(), Part.LineSegment(v(30, 0, 0), v(30, 20, 0)).toShape(),
+                         Part.LineSegment(v(30, 20, 0), v(0, 20, 0)).toShape(),
+                         Part.LineSegment(v(0, 20, 0), v(0, 0, 0)).toShape()])
+    shape = Part.Face(outline).extrude(v(0, 0, 8)).fuse(
+        [Part.makeCylinder(4, 12, v(0, 2, 0)), Part.makeCylinder(4, 12, v(30, 2, 0))])
+    if kind == "concave":
+        shape = shape.fuse(Part.makeBox(60, 50, 3, v(-15, -20, -3)))
+    shape = shape.removeSplitter()
+    z = 8 if kind == "convex" else 0
+    edge = [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomBSplineCurve"
+            and abs(e.BoundBox.ZMin - z) < 1e-6 and abs(e.BoundBox.ZMax - z) < 1e-6][0]
+    return shape, edge
+
+
+@pytest.mark.parametrize("kind", ["convex", "concave"])
+@pytest.mark.parametrize("law, section", [
+    ([(0, 1.0)], "circular"), ([(0, 1.0)], "g2"), ([(0, 0.5), (0.5, 1.3), (1, 0.8)], "g2")])
+def test_a_spline_edge_ends_on_bosses(kind, law, section):
+    """The G2 foot was refused: cut at the first boss, BOP lost the whole
+    sweep, until a fuzzy cut at 1e-4. Now nothing it adds or keeps lies past
+    either boss near its ends, and the part is left alone."""
+    from freecad.blend import surface, validate
+    from freecad.blend.geometry import Law
+
+    shape, edge = _wavy_bosses(kind)
+    before = [f.Area for f in shape.Faces]
+    result = surface.surface_built(shape, [(edge, Law(law, section))])
+    assert validate.validate(result, shape).ok
+    changed = result.cut(shape) if kind == "concave" else shape.cut(result)
+    for end in surface._end_walls(shape, edge):
+        near = [x.Point for x in changed.Vertexes if (x.Point - end.point).Length < 5]
+        assert near and max(end.past(p) for p in near) < 1e-6
+    assert [f.Area for f in shape.Faces] == before
+
+
 @pytest.mark.parametrize("lean", [0, 2, 5, -5, -12])
 @pytest.mark.parametrize("kind", ["convex", "concave"])
 def test_a_straight_edge_ends_on_leaning_walls_as_occt_does(lean, kind):

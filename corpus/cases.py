@@ -228,6 +228,15 @@ def _wavy_wall():
     return Part.Face(outline).extrude(_v(0, 0, 8))
 
 
+def _wavy_foot_into_bosses():
+    """The wavy wall with a boss at each end, standing on a plate: its spline
+    foot ends on the bosses' cylinders."""
+    import Part
+    shape = _wavy_wall().fuse([Part.makeCylinder(4, 12, _v(0, 2, 0)),
+                               Part.makeCylinder(4, 12, _v(30, 2, 0))])
+    return shape.fuse(Part.makeBox(60, 50, 3, _v(-15, -20, -3))).removeSplitter()
+
+
 def _leaning_block():
     """A block whose end walls lean out, 5 mm over its 20 mm depth."""
     import Part
@@ -728,6 +737,10 @@ CASES = [
          lambda s: [e for e in _flat_at(8)(s) if _curve_type(e) == "Part::GeomBSplineCurve"],
          _law([(0, 0.5), (0.3, 1.5), (0.7, 0.8), (1, 0.5)]),
          "An uneven law along an open spline edge: swept past its ends, trimmed at its walls."),
+    Case("g2-spline-foot-into-bosses", _wavy_foot_into_bosses,
+         lambda s: [e for e in _flat_at(0)(s) if _curve_type(e) == "Part::GeomBSplineCurve"],
+         _law([(0, 1.0)], "g2"),
+         "A G2 section along a spline foot ending on a boss at each end: trimmed at both."),
     Case("law-at-leaning-walls", _leaning_block,
          lambda s: [e for e in _flat_at(8)(s) if e.BoundBox.YMax < 1e-9],
          _law([(0, 0.5), (1, 1.5)]),

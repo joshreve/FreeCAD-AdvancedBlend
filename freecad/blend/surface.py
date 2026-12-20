@@ -847,11 +847,15 @@ def _reaching_wedge(shape, edge, law, profile, ends, reach, span=(0.0, 1.0)):
             beyond += e.beyond(size, wire.discretize(24), tip - e.point)
     # One cut, then each wall in turn, then fuzzy: on some sweeps one way
     # leaves nothing, or leaves the sweep standing past a wall (measured).
+    # A G2 sweep along a spline foot into a boss lost all of itself to the
+    # first wall until 1e-4 (its pieces past the walls then add up: 8.077 of
+    # 10.687 kept, 1.241 and 1.370 cut).
     trims = [lambda: swept.cut(beyond)]
     if len(beyond) == 2:
         trims += [lambda: swept.cut(beyond[0]).cut(beyond[1]),
                   lambda: swept.cut(beyond[1]).cut(beyond[0])]
-    trims += [lambda: swept.cut(beyond, 1e-6), lambda: swept.cut(beyond, 1e-5)]
+    trims += [lambda: swept.cut(beyond, 1e-6), lambda: swept.cut(beyond, 1e-5),
+              lambda: swept.cut(beyond, 1e-4)]
     near = 2.0 * (width + max((start - a).Length, (end - b).Length))
     for trim in trims:
         try:
