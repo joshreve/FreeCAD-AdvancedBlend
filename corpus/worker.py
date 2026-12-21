@@ -97,6 +97,25 @@ def _treatment(detail):
     return ""
 
 
+def chamfers_of(specs):
+    """The corpus's requests as chamfers, each its radius as the distance on
+    both faces: a radius law or a taper becomes a chamfer whose distance
+    follows it (beyond stock, which has no varying chamfer)."""
+    from freecad.blend import geometry
+
+    out = []
+    for spec in specs:
+        if geometry.is_law(spec):
+            points = spec[1].points
+            out.append((spec[0], geometry.Chamfer(points[0][1], law=geometry.Law(points))))
+        elif len(spec) == 3:
+            out.append((spec[0], geometry.Chamfer(
+                spec[1], law=geometry.Law([(0.0, spec[1]), (1.0, spec[2])]))))
+        else:
+            out.append((spec[0], geometry.Chamfer(spec[1])))
+    return out
+
+
 def checks_chamfer(shape, specs):
     """This tool's checks on a chamfer, before it makes them: would pre-flight
     refuse it, and does the validator pass stock's ``Part::Chamfer``?"""
@@ -128,12 +147,14 @@ def main(name, mode):
     if mode == "checks-chamfer":
         print("RESULT " + json.dumps(checks_chamfer(shape, specs)), flush=True)
         return
+    if mode == "ours-chamfer":
+        specs = chamfers_of(specs)
     if mode == "stock-chamfer":
         result, detail = stock(shape, specs, "Chamfer")
     else:
         result, detail = (stock if mode == "stock" else ours)(shape, specs)
     out = {"edges": len(specs), "detail": detail, "treatment": _treatment(detail)}
-    if mode == "ours" and result is None:
+    if mode in ("ours", "ours-chamfer") and result is None:
         out["suggestions"] = _suggestions(shape, specs, oracle)
     if result is not None:
         out["faults"] = oracle.faults(result)

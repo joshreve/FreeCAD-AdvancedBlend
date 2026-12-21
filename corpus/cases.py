@@ -10,6 +10,7 @@ directly on the installed build while building this corpus.
 What stock does with each case is not written here. ``corpus/run.py`` measures
 it, every run, so the notes cannot go stale.
 """
+import dataclasses
 import math
 import os
 from collections.abc import Callable
@@ -30,6 +31,18 @@ class Case:
     #: suggestions; "refuse" means saying no, with the reason, is right.
     overflow: str = ""
     accepts: tuple = ()
+    #: The same for the request as chamfers, where it differs: a chamfer meets
+    #: each face its distance away, where a fillet meets it r cot(a/2) away,
+    #: so one may fit where the other does not. ``None``: the fillet's. R4 for
+    #: a chamfer is the flat across the narrow face (or a ridge).
+    chamfer_overflow: str | None = None
+    chamfer_accepts: tuple | None = None
+
+    def labels(self, chamfer=False):
+        """``(overflow, accepts)`` for the request as fillets, or as chamfers."""
+        if chamfer and self.chamfer_overflow is not None:
+            return self.chamfer_overflow, self.chamfer_accepts or ()
+        return self.overflow, self.accepts
 
 
 # --- Shapes ------------------------------------------------------------------
@@ -967,6 +980,36 @@ CASES = [
     Case("occt-1701-near-radius", _brep("occt-1701"), _edges(6), 1.35,
          "The same edge at 1.35, the reporter's control.", "OCCT #1701"),
 ]
+
+
+#: Where a case's request, as chamfers, does not fit as its fillets do: a
+#: chamfer meets each face its distance away (a fillet r cot(a/2): less on an
+#: obtuse edge, more on an acute one), and has no arc to ride a cliff's edge
+#: with (R3); its counterpart is the flat across the narrow face (R4).
+CHAMFER_LABELS = {
+    # A cliff or a sliver: the flat across the narrow face, not R3.
+    "pocket-floor-oversized": ("D2", ("R2", "R4", "R5")),
+    "boss-root-oversized": ("D2", ("R2", "R4", "R5")),
+    "wall-foot-oversized": ("D2", ("R2", "R4", "R5")),
+    "pocket-one-floor-edge-oversized": ("D2", ("R2", "R4", "R5")),
+    "chamfer-lower-edge-oversized": ("D2", ("R2", "R4", "R5")),
+    "wall-foot-on-stairs": ("D2", ("R2", "R4", "R5")),
+    "step-sliver": ("D5", ("R1", "R4", "R5")),
+    "step-sliver-all-edges": ("D5", ("R1", "R4", "R5")),
+    "step-0.2": ("D5", ("R1", "R4", "R5")),
+    # Fits as a chamfer: stock's is valid.
+    "rib-root-meets-plate-edge": ("", ()),
+    # Fits as fillets, which reach less than their radius on an obtuse edge;
+    # chamfers reach their full distance and meet over the narrow faces.
+    "polygon-uprights": ("D3", ("R4", "R5")),
+    "faceted-arch-creases": ("D3", ("R4", "R5")),
+    # Runs off its flat at a crease the fillet rolls over.
+    "faceted-arch-one-crease": ("D2", ("R4", "R5")),
+}
+
+CASES = [dataclasses.replace(case, chamfer_overflow=CHAMFER_LABELS[case.name][0],
+                             chamfer_accepts=CHAMFER_LABELS[case.name][1])
+         if case.name in CHAMFER_LABELS else case for case in CASES]
 
 
 def _case(name):

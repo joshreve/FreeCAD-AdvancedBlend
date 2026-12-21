@@ -70,3 +70,30 @@ def test_the_tools_checks_on_a_chamfer_are_read_as_such():
     assert run._checks_outcome({"detail": "failed", "refused": False}) == "no result"
     assert run._checks_outcome({"detail": None, "refused": False, "accepted": True}) == "accepted"
     assert run._checks_outcome({"detail": None, "refused": False, "accepted": False}) == "rejected"
+
+
+def test_chamfer_labels_name_real_cases_and_fall_back_to_the_fillets():
+    from corpus import cases
+
+    names = set(cases.names())
+    assert set(cases.CHAMFER_LABELS) <= names
+    by_name = {case.name: case for case in cases.CASES}
+    assert by_name["rib-root-meets-plate-edge"].labels(True) == ("", ())
+    assert by_name["rib-root-meets-plate-edge"].labels()[0] == "D6"
+    assert by_name["wall-foot-oversized"].labels(True)[1] == ("R2", "R4", "R5")
+    assert by_name["hole-by-a-wall-foot"].labels(True) == by_name["hole-by-a-wall-foot"].labels()
+
+
+def test_a_varying_request_becomes_a_varying_chamfer():
+    import Part
+
+    from corpus import worker
+    from freecad.blend import geometry
+
+    box = Part.makeBox(10, 10, 10)
+    e = box.Edges[0]
+    law = geometry.Law([(0, 1.0), (0.5, 2.0), (1, 1.0)])
+    made = worker.chamfers_of([(e, 1.5), (e, 1.0, 2.0), (e, law)])
+    assert [m[1].law is None for m in made] == [True, False, False]
+    assert made[1][1].at(1.0) == (2.0, 2.0)
+    assert made[2][1].law.points == law.points and made[2][1].equal

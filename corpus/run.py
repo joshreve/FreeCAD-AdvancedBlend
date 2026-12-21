@@ -55,9 +55,9 @@ def score(name, mode):
             if mode == "checks-chamfer":
                 result["outcome"] = _checks_outcome(result)
                 return result
-            result["outcome"] = _outcome(mode, result)
-            if mode == "ours":
-                result["outcome"] = _judge_treatment(name, result)
+            result["outcome"] = _outcome("ours" if mode.startswith("ours") else mode, result)
+            if mode.startswith("ours"):
+                result["outcome"] = _judge_treatment(name, result, mode == "ours-chamfer")
             return result
     tail = (proc.stderr or proc.stdout).strip().splitlines()
     # A Python traceback is a bug in the corpus or the tool; anything else that
@@ -95,29 +95,30 @@ def _checks_outcome(result):
     return "accepted" if result["accepted"] else "rejected"
 
 
-def _judge_treatment(name, result):
+def _judge_treatment(name, result, chamfer=False):
     from corpus import cases
 
     case = cases.CASES[cases.names().index(name)]
+    overflow, accepts = case.labels(chamfer)
     outcome = result["outcome"]
     offered = result.get("suggestions") or []
     if any(s["faults"] for s in offered):
         return "SUGGESTED-INVALID (%s)" % ", ".join(s["recipe"] for s in offered if s["faults"])
     if offered and not outcome.startswith("valid"):
-        good = sorted({s["recipe"] for s in offered if s["recipe"] in case.accepts})
+        good = sorted({s["recipe"] for s in offered if s["recipe"] in accepts})
         if good:
             return "suggested (%s)" % ", ".join(good)
         return "%s; offered %s" % (outcome, ", ".join(sorted({s["recipe"] for s in offered})))
-    if not case.overflow or not outcome.startswith("valid"):
+    if not overflow or not outcome.startswith("valid"):
         return outcome
     treatment = result.get("treatment") or ""
     if not treatment:
         # Built as asked by an ordinary strategy: right wherever an exact
         # answer is (the blend asked for, as if modelled before the feature).
-        if any(t in case.accepts for t in ("R1", "R2", "R3")):
+        if any(t in accepts for t in ("R1", "R2", "R3")):
             return outcome
         return "WRONG-TREATMENT (as asked)"
-    if treatment not in case.accepts:
+    if treatment not in accepts:
         return "WRONG-TREATMENT (%s)" % treatment
     return outcome
 
@@ -206,7 +207,7 @@ def write(rows, totals, seconds):
 
 def run_chamfers(names, jobs=None):
     jobs = jobs or max(2, (os.cpu_count() or 4) // 2)
-    modes = ("stock", "stock-chamfer", "checks-chamfer")
+    modes = ("stock", "stock-chamfer", "checks-chamfer", "ours-chamfer")
     work = [(n, m) for n in names for m in modes]
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         results = dict(zip(work, pool.map(lambda w: score(*w), work), strict=True))
@@ -216,16 +217,25 @@ def run_chamfers(names, jobs=None):
 def chamfer_summary(rows):
     """How stock's chamfers fare, where they part from its fillets, and what
     this tool's checks make of them."""
+    from corpus import cases
+
     def count(test):
-        return sum(1 for _name, fillet, chamfer, _checks in rows
+        return sum(1 for _name, fillet, chamfer, _checks, _ours in rows
                    if test(fillet["outcome"], chamfer["outcome"]))
 
     def judged(test):
-        return sum(1 for _name, _fillet, chamfer, checks in rows
+        return sum(1 for _name, _fillet, chamfer, checks, _ours in rows
                    if test(chamfer["outcome"], checks["outcome"]))
+
+    def made(test, among=rows):
+        return sum(1 for _name, _fillet, chamfer, _checks, ours in among
+                   if test(chamfer["outcome"], ours["outcome"]))
 
     def bad(chamfer):
         return chamfer in ("SILENTLY-INVALID", CRASH)
+
+    labelled = {case.name for case in cases.CASES if case.labels(True)[0]}
+    overflow = [row for row in rows if row[0] in labelled]
 
     return {
         "cases": len(rows),
@@ -242,21 +252,49 @@ def chamfer_summary(rows):
         "good stock chamfers refused up front": judged(
             lambda c, k: c == "valid" and k == "refused"),
         "good stock chamfers rejected": judged(lambda c, k: c == "valid" and k == "rejected"),
+        "made: valid": made(lambda c, o: o.startswith("valid")),
+        "made: stock failures rescued": made(lambda c, o: c == "failed" and o.startswith("valid")),
+        "made: bad stock chamfers rescued": made(lambda c, o: bad(c) and o.startswith("valid")),
+        "made: bad stock chamfers caught": made(
+            lambda c, o: bad(c) and not o.startswith("valid") and o != "RETURNED-INVALID"),
+        "made: beyond stock (varying), built": made(
+            lambda c, o: c == "n/a" and o.startswith("valid")),
+        "made: beyond stock (varying), refused": made(
+            lambda c, o: c == "n/a" and not o.startswith("valid")),
+        "made: false refusals": made(lambda c, o: c == "valid" and not o.startswith("valid")),
+        "made: overflow cases": len(overflow),
+        "made: overflow rescued": made(lambda c, o: o.startswith("valid"), overflow),
+        "made: overflow offered a suggestion": made(
+            lambda c, o: o.startswith("suggest"), overflow),
+        "made: wrong treatment": made(lambda c, o: o.startswith("WRONG-TREATMENT")),
+        "made: returned invalid": made(lambda c, o: o == "RETURNED-INVALID"),
+        "made: suggested invalid": made(lambda c, o: o.startswith("SUGGESTED-INVALID")),
+        "made: crashed": made(lambda c, o: o in (CRASH, TIMED_OUT)),
         "worker errors": sum(1 for row in rows
                              if any(r["outcome"] == ERROR for r in row[1:])),
     }
 
 
+#: The chamfer run fails when any of these is not 0.
+CHAMFER_FAILURES = (
+    "worker errors", "bad stock chamfers accepted", "good stock chamfers refused up front",
+    "good stock chamfers rejected", "made: false refusals", "made: wrong treatment",
+    "made: returned invalid", "made: suggested invalid", "made: crashed",
+)
+
+
 def chamfer_table(rows):
     width = max(len(r[0]) for r in rows)
     lines = [
-        "%-*s  %-18s  %-18s  %s" % (width, "case", "stock fillet", "stock chamfer",
-                                    "freecad-blend checks"),
-        "%-*s  %-18s  %-18s  %s" % (width, "-" * width, "-" * 18, "-" * 18, "-" * 20),
+        "%-*s  %-18s  %-18s  %-10s  %s" % (width, "case", "stock fillet", "stock chamfer",
+                                           "checks", "freecad-blend chamfer"),
+        "%-*s  %-18s  %-18s  %-10s  %s" % (width, "-" * width, "-" * 18, "-" * 18,
+                                           "-" * 10, "-" * 30),
     ]
-    for name, fillet, chamfer, checks in rows:
-        lines.append("%-*s  %-18s  %-18s  %s" % (width, name, fillet["outcome"],
-                                                 chamfer["outcome"], checks["outcome"]))
+    for name, fillet, chamfer, checks, ours in rows:
+        lines.append("%-*s  %-18s  %-18s  %-10s  %s" % (
+            width, name, fillet["outcome"], chamfer["outcome"], checks["outcome"],
+            ours["outcome"]))
     return lines
 
 
@@ -268,9 +306,12 @@ def write_chamfers(rows, totals, seconds):
         % (_freecad_version(), seconds),
         "Every case as a stock `Part::Chamfer`, its distance the case's radius,",
         "beside a stock `Part::Fillet` of the same edges; both judged by",
-        "`corpus/oracle.py`. The baseline for chamfers: this tool does not make",
-        "them yet. *freecad-blend checks* is what its pre-flight and validator",
-        "make of each: refused up front, or stock's result accepted or rejected.",
+        "`corpus/oracle.py`. *checks* is what this tool's pre-flight and",
+        "validator make of stock's chamfer: refused up front, or its result",
+        "accepted or rejected. *freecad-blend chamfer* is the chamfer this tool",
+        "makes, judged as its fillets are: a radius law or taper is a chamfer",
+        "whose distance follows it (stock has none), and a case that does not",
+        "fit as asked is judged by its chamfer labels (`Case.labels`).",
         "",
         "| | |", "|---|---|",
     ]
@@ -290,8 +331,8 @@ def main_chamfers(names, argv):
     print()
     for key, value in totals.items():
         print("%-30s %d" % (key, value))
-    for name, fillet, chamfer, checks in rows:
-        for label, result in (("fillet", fillet), ("chamfer", chamfer)):
+    for name, fillet, chamfer, checks, ours in rows:
+        for label, result in (("fillet", fillet), ("chamfer", chamfer), ("made", ours)):
             if result.get("faults") or result["outcome"] in (CRASH, ERROR):
                 print("  %s / %s: %s" % (
                     name, label, "; ".join(result.get("faults") or [result.get("error", "")])))
@@ -300,10 +341,7 @@ def main_chamfers(names, argv):
                 name, "; ".join(checks.get("reasons") or [checks.get("error", "")])))
     if "--write" in argv:
         write_chamfers(rows, totals, seconds)
-    failed = (totals["worker errors"] or totals["bad stock chamfers accepted"]
-              or totals["good stock chamfers refused up front"]
-              or totals["good stock chamfers rejected"])
-    return 1 if failed else 0
+    return 1 if any(totals[key] for key in CHAMFER_FAILURES) else 0
 
 
 def main(argv):

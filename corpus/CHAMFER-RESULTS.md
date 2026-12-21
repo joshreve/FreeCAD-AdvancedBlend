@@ -1,11 +1,14 @@
 # Corpus results: chamfers
 
-Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 372 s.
+Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 611 s.
 Every case as a stock `Part::Chamfer`, its distance the case's radius,
 beside a stock `Part::Fillet` of the same edges; both judged by
-`corpus/oracle.py`. The baseline for chamfers: this tool does not make
-them yet. *freecad-blend checks* is what its pre-flight and validator
-make of each: refused up front, or stock's result accepted or rejected.
+`corpus/oracle.py`. *checks* is what this tool's pre-flight and
+validator make of stock's chamfer: refused up front, or its result
+accepted or rejected. *freecad-blend chamfer* is the chamfer this tool
+makes, judged as its fillets are: a radius law or taper is a chamfer
+whose distance follows it (stock has none), and a case that does not
+fit as asked is judged by its chamfer labels (`Case.labels`).
 
 | | |
 |---|---|
@@ -21,114 +24,128 @@ make of each: refused up front, or stock's result accepted or rejected.
 | bad stock chamfers accepted | 0 |
 | good stock chamfers refused up front | 0 |
 | good stock chamfers rejected | 0 |
+| made: valid | 65 |
+| made: stock failures rescued | 6 |
+| made: bad stock chamfers rescued | 3 |
+| made: bad stock chamfers caught | 8 |
+| made: beyond stock (varying), built | 18 |
+| made: beyond stock (varying), refused | 1 |
+| made: false refusals | 0 |
+| made: overflow cases | 37 |
+| made: overflow rescued | 8 |
+| made: overflow offered a suggestion | 26 |
+| made: wrong treatment | 0 |
+| made: returned invalid | 0 |
+| made: suggested invalid | 0 |
+| made: crashed | 0 |
 | worker errors | 0 |
 
 ```
-case                               stock fillet        stock chamfer       freecad-blend checks
----------------------------------  ------------------  ------------------  --------------------
-box-single-edge-small              valid               valid               accepted
-box-all-edges-modest               valid               valid               accepted
-box-all-edges-oversized            SILENTLY-INVALID    failed              refused
-box-all-edges-at-limit             valid               valid               accepted
-box-all-edges-equal-adjacent       valid               valid               accepted
-box-corner-three-radii             valid               valid               accepted
-box-all-edges-mixed-radii          valid               valid               accepted
-box-tiny-radius                    valid               SILENTLY-INVALID    rejected
-filleted-box-all-edges             valid               failed              no result
-chamfered-box-all-edges            valid               valid               accepted
-thin-plate-edges                   valid               valid               accepted
-thin-plate-corners-past-thickness  valid               valid               accepted
-rib-root                           valid               valid               accepted
-rib-root-meets-plate-edge          failed              valid               accepted
-rib-top                            SILENTLY-INVALID    failed              refused
-shell-rim                          valid               valid               accepted
-shell-rim-oversized                failed              failed              no result
-shell-outer                        valid               SILENTLY-INVALID    rejected
-shell-outer-through-wall           SILENTLY-INVALID    SILENTLY-INVALID    rejected
-shell-outer-oversized              SILENTLY-INVALID    failed              refused
-shell-inner                        valid               valid               accepted
-shell-all-edges-2mm                valid               valid               accepted
-shell-all-edges-2mm-half-wall      failed              failed              no result
-shell-all-edges-4mm-oversized      SILENTLY-INVALID    failed              no result
-shell-outward-all-edges            SILENTLY-INVALID    SILENTLY-INVALID    rejected
-plate-hole-top-edges               valid               valid               accepted
-plate-hole-near-edge               failed              failed              no result
-pocket-floor                       valid               valid               accepted
-pocket-floor-oversized             failed              failed              refused
-sphere-pocket                      valid               valid               accepted
-sphere-pocket-large                valid               failed              no result
-boss-root                          valid               valid               accepted
-boss-root-oversized                SILENTLY-INVALID    SILENTLY-INVALID    rejected
-l-bracket-inner-corner             valid               valid               accepted
-l-bracket-large                    valid               valid               accepted
-l-bracket-unsplit                  valid               failed              no result
-coplanar-boxes-unsplit             valid               valid               accepted
-step-sliver                        failed              failed              refused
-step-sliver-all-edges              failed              failed              refused
-pipe-cross                         valid               SILENTLY-INVALID    rejected
-pipe-tee                           valid               valid               accepted
-pipe-tee-equal                     valid               failed              no result
-boss-on-drum                       valid               valid               accepted
-cylinder-rim                       valid               valid               accepted
-cylinder-rim-near-radius           valid               valid               accepted
-cone-point                         valid               valid               accepted
-cone-frustum                       valid               valid               accepted
-star-points                        valid               valid               accepted
-star-all-edges                     valid               valid               accepted
-spline-slab                        valid               valid               accepted
-rounded-slab-top                   valid               failed              no result
-rounded-slab-top-smaller           valid               valid               accepted
-rounded-slab-top-growing           valid               valid               accepted
-law-bulge                          n/a                 n/a                 n/a
-law-ramp-concave                   n/a                 n/a                 n/a
-g2-constant                        n/a                 n/a                 n/a
-g2-box-all-edges                   n/a                 n/a                 n/a
-g2-law-l-bracket                   n/a                 n/a                 n/a
-law-on-a-circle                    n/a                 n/a                 n/a
-law-on-a-circle-not-closing        n/a                 n/a                 n/a
-law-on-a-spline-outline            n/a                 n/a                 n/a
-law-on-a-wavy-wall                 n/a                 n/a                 n/a
-g2-spline-foot-into-bosses         n/a                 n/a                 n/a
-law-at-leaning-walls               n/a                 n/a                 n/a
-law-into-a-boss                    n/a                 n/a                 n/a
-g2-corner-into-a-boss              n/a                 n/a                 n/a
-law-into-a-rounded-upright         n/a                 n/a                 n/a
-top-into-a-tangent-boss            SILENTLY-INVALID    SILENTLY-INVALID    rejected
-g2-on-a-three-walled-point         n/a                 n/a                 n/a
-law-into-a-three-walled-dent       n/a                 n/a                 n/a
-g2-boss-root                       n/a                 n/a                 n/a
-law-at-a-corner                    n/a                 n/a                 n/a
-blind-hole-near-edge               failed              failed              no result
-slot-near-edge                     failed              failed              no result
-boss-near-edge                     failed              failed              no result
-hole-near-corner                   SILENTLY-INVALID    failed              no result
-hole-through-edge                  failed              failed              no result
-hole-through-wall-foot             failed              failed              no result
-hole-by-a-wall-foot                failed              failed              no result
-hole-by-a-boss-root                SILENTLY-INVALID    SILENTLY-INVALID    rejected
-law-through-a-hole                 n/a                 n/a                 n/a
-step-0.2                           failed              failed              refused
-wall-foot-oversized                failed              failed              refused
-pocket-one-floor-edge-oversized    failed              failed              refused
-tapered-rib-top                    SILENTLY-INVALID    failed              refused
-rib-top-2mm                        SILENTLY-INVALID    failed              refused
-slot-floor-overlap                 failed              failed              refused
-plate-front-overlap                failed              failed              refused
-rounded-slab-top-oversized         valid               SILENTLY-INVALID    rejected
-polygon-top-outline                valid               valid               accepted
-polygon-top-outline-large          valid               valid               accepted
-polygon48-top-outline              valid               valid               accepted
-polygon-uprights                   valid               failed              refused
-faceted-arch-creases               valid               failed              refused
-faceted-arch-one-crease            valid               failed              no result
-faceted-arch-creases-oversized     failed              failed              refused
-roof-eave                          valid               valid               accepted
-chamfer-lower-edge-oversized       failed              failed              refused
-wall-foot-on-stairs                failed              failed              refused
-sewn-half-cylinders                valid               SILENTLY-INVALID    rejected
-sewn-half-cylinders-tilted         SILENTLY-INVALID    SILENTLY-INVALID    rejected
-occt-1808-all-edges                failed              failed              no result
-occt-1822-oversized                CRASH               failed              refused
-occt-1701-equal-radius             SILENTLY-INVALID    valid               accepted
-occt-1701-near-radius              valid               valid               accepted
+case                               stock fillet        stock chamfer       checks      freecad-blend chamfer
+---------------------------------  ------------------  ------------------  ----------  ------------------------------
+box-single-edge-small              valid               valid               accepted    valid (all_at_once)
+box-all-edges-modest               valid               valid               accepted    valid (all_at_once)
+box-all-edges-oversized            SILENTLY-INVALID    failed              refused     suggested (R5)
+box-all-edges-at-limit             valid               valid               accepted    valid (all_at_once)
+box-all-edges-equal-adjacent       valid               valid               accepted    valid (all_at_once)
+box-corner-three-radii             valid               valid               accepted    valid (all_at_once)
+box-all-edges-mixed-radii          valid               valid               accepted    valid (all_at_once)
+box-tiny-radius                    valid               SILENTLY-INVALID    rejected    valid (surface_built)
+filleted-box-all-edges             valid               failed              no result   refused after 4 tries; offered R5
+chamfered-box-all-edges            valid               valid               accepted    valid (all_at_once)
+thin-plate-edges                   valid               valid               accepted    valid (all_at_once)
+thin-plate-corners-past-thickness  valid               valid               accepted    valid (all_at_once)
+rib-root                           valid               valid               accepted    valid (all_at_once)
+rib-root-meets-plate-edge          failed              valid               accepted    valid (all_at_once)
+rib-top                            SILENTLY-INVALID    failed              refused     suggested (R4, R5)
+shell-rim                          valid               valid               accepted    valid (all_at_once)
+shell-rim-oversized                failed              failed              no result   suggested (R4, R5)
+shell-outer                        valid               SILENTLY-INVALID    rejected    refused after 5 tries; offered R5
+shell-outer-through-wall           SILENTLY-INVALID    SILENTLY-INVALID    rejected    refused after 5 tries
+shell-outer-oversized              SILENTLY-INVALID    failed              refused     refused up front
+shell-inner                        valid               valid               accepted    valid (all_at_once)
+shell-all-edges-2mm                valid               valid               accepted    valid (all_at_once)
+shell-all-edges-2mm-half-wall      failed              failed              no result   suggested (R4, R5)
+shell-all-edges-4mm-oversized      SILENTLY-INVALID    failed              no result   suggested (R4, R5)
+shell-outward-all-edges            SILENTLY-INVALID    SILENTLY-INVALID    rejected    refused after 5 tries
+plate-hole-top-edges               valid               valid               accepted    valid (all_at_once)
+plate-hole-near-edge               failed              failed              no result   suggested (R1, R5)
+pocket-floor                       valid               valid               accepted    valid (all_at_once)
+pocket-floor-oversized             failed              failed              refused     suggested (R4, R5)
+sphere-pocket                      valid               valid               accepted    valid (all_at_once)
+sphere-pocket-large                valid               failed              no result   refused after 4 tries; offered R5
+boss-root                          valid               valid               accepted    valid (all_at_once)
+boss-root-oversized                SILENTLY-INVALID    SILENTLY-INVALID    rejected    suggested (R5)
+l-bracket-inner-corner             valid               valid               accepted    valid (all_at_once)
+l-bracket-large                    valid               valid               accepted    valid (all_at_once)
+l-bracket-unsplit                  valid               failed              no result   refused after 5 tries
+coplanar-boxes-unsplit             valid               valid               accepted    valid (all_at_once)
+step-sliver                        failed              failed              refused     suggested (R1, R4)
+step-sliver-all-edges              failed              failed              refused     suggested (R1, R4)
+pipe-cross                         valid               SILENTLY-INVALID    rejected    refused after 4 tries
+pipe-tee                           valid               valid               accepted    valid (all_at_once)
+pipe-tee-equal                     valid               failed              no result   refused after 4 tries
+boss-on-drum                       valid               valid               accepted    valid (all_at_once)
+cylinder-rim                       valid               valid               accepted    valid (all_at_once)
+cylinder-rim-near-radius           valid               valid               accepted    valid (all_at_once)
+cone-point                         valid               valid               accepted    valid (all_at_once)
+cone-frustum                       valid               valid               accepted    valid (all_at_once)
+star-points                        valid               valid               accepted    valid (all_at_once)
+star-all-edges                     valid               valid               accepted    valid (all_at_once)
+spline-slab                        valid               valid               accepted    valid (all_at_once)
+rounded-slab-top                   valid               failed              no result   refused after 5 tries; offered R5
+rounded-slab-top-smaller           valid               valid               accepted    valid (all_at_once)
+rounded-slab-top-growing           valid               valid               accepted    valid (all_at_once)
+law-bulge                          n/a                 n/a                 n/a         valid (surface_built)
+law-ramp-concave                   n/a                 n/a                 n/a         valid (surface_built)
+g2-constant                        n/a                 n/a                 n/a         valid (all_at_once)
+g2-box-all-edges                   n/a                 n/a                 n/a         valid (all_at_once)
+g2-law-l-bracket                   n/a                 n/a                 n/a         valid (surface_built)
+law-on-a-circle                    n/a                 n/a                 n/a         valid (surface_built)
+law-on-a-circle-not-closing        n/a                 n/a                 n/a         refused after 1 try
+law-on-a-spline-outline            n/a                 n/a                 n/a         valid (surface_built)
+law-on-a-wavy-wall                 n/a                 n/a                 n/a         valid (surface_built)
+g2-spline-foot-into-bosses         n/a                 n/a                 n/a         valid (surface_built)
+law-at-leaning-walls               n/a                 n/a                 n/a         valid (surface_built)
+law-into-a-boss                    n/a                 n/a                 n/a         valid (surface_built)
+g2-corner-into-a-boss              n/a                 n/a                 n/a         valid (all_at_once)
+law-into-a-rounded-upright         n/a                 n/a                 n/a         valid (surface_built)
+top-into-a-tangent-boss            SILENTLY-INVALID    SILENTLY-INVALID    rejected    valid (surface_built)
+g2-on-a-three-walled-point         n/a                 n/a                 n/a         valid (all_at_once)
+law-into-a-three-walled-dent       n/a                 n/a                 n/a         valid (surface_built)
+g2-boss-root                       n/a                 n/a                 n/a         valid (all_at_once)
+law-at-a-corner                    n/a                 n/a                 n/a         valid (surface_built)
+blind-hole-near-edge               failed              failed              no result   suggested (R1, R5)
+slot-near-edge                     failed              failed              no result   valid (surface_built)
+boss-near-edge                     failed              failed              no result   valid (surface_built)
+hole-near-corner                   SILENTLY-INVALID    failed              no result   valid (surface_built)
+hole-through-edge                  failed              failed              no result   valid (rejoined)
+hole-through-wall-foot             failed              failed              no result   valid (rejoined)
+hole-by-a-wall-foot                failed              failed              no result   valid (bridge_r1)
+hole-by-a-boss-root                SILENTLY-INVALID    SILENTLY-INVALID    rejected    valid (bridge_r1)
+law-through-a-hole                 n/a                 n/a                 n/a         valid (rejoined)
+step-0.2                           failed              failed              refused     suggested (R1, R4)
+wall-foot-oversized                failed              failed              refused     suggested (R4, R5)
+pocket-one-floor-edge-oversized    failed              failed              refused     suggested (R4, R5)
+tapered-rib-top                    SILENTLY-INVALID    failed              refused     suggested (R4, R5)
+rib-top-2mm                        SILENTLY-INVALID    failed              refused     suggested (R4, R5)
+slot-floor-overlap                 failed              failed              refused     suggested (R4, R5)
+plate-front-overlap                failed              failed              refused     suggested (R4, R5)
+rounded-slab-top-oversized         valid               SILENTLY-INVALID    rejected    refused after 5 tries; offered R5
+polygon-top-outline                valid               valid               accepted    valid (all_at_once)
+polygon-top-outline-large          valid               valid               accepted    valid (all_at_once)
+polygon48-top-outline              valid               valid               accepted    valid (all_at_once)
+polygon-uprights                   valid               failed              refused     suggested (R4, R5)
+faceted-arch-creases               valid               failed              refused     suggested (R4, R5)
+faceted-arch-one-crease            valid               failed              no result   suggested (R4, R5)
+faceted-arch-creases-oversized     failed              failed              refused     suggested (R4, R5)
+roof-eave                          valid               valid               accepted    valid (all_at_once)
+chamfer-lower-edge-oversized       failed              failed              refused     suggested (R4, R5)
+wall-foot-on-stairs                failed              failed              refused     suggested (R4, R5)
+sewn-half-cylinders                valid               SILENTLY-INVALID    rejected    refused after 1 try; offered R5
+sewn-half-cylinders-tilted         SILENTLY-INVALID    SILENTLY-INVALID    rejected    refused after 1 try; offered R5
+occt-1808-all-edges                failed              failed              no result   suggested (R4, R5)
+occt-1822-oversized                CRASH               failed              refused     suggested (R5)
+occt-1701-equal-radius             SILENTLY-INVALID    valid               accepted    valid (all_at_once)
+occt-1701-near-radius              valid               valid               accepted    valid (all_at_once)
 ```

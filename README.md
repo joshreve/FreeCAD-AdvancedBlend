@@ -131,9 +131,21 @@ stock's fillet of the same edges (`corpus/CHAMFER-RESULTS.md`). On 26.3, of
 the 86 a chamfer can express: 38 valid, 11 silently invalid (10 on 1.1.1), 37
 failed. They fail where the fillet builds on 13: tangent chains, shallow
 creases, a pipe cross. This tool's checks catch all 11 bad ones (10 on 1.1.1),
-and neither refuse nor reject any good one. Built by this tool instead, every
-one stock builds validly builds validly, and none of stock's invalid ones is
-handed back; 7 that stock fails or gets wrong are built (6 on 1.1.1).
+and neither refuse nor reject any good one.
+
+The last column is the chamfer this tool makes, judged as its fillets are. A
+radius law or taper becomes a chamfer whose distance follows it, which stock
+cannot express. A case that does not fit as asked is judged by labels of its
+own where a chamfer differs from a fillet (`CHAMFER_LABELS` in
+`corpus/cases.py`): a chamfer reaches its full distance onto each face, so
+it may overflow where a fillet fits, and its answer to a cliff is the flat
+across the narrow face, not R3. On 26.3: 65 valid, among them 6 stock
+failures and 3 of stock's invalid chamfers, and 18 of the 19 varying ones
+(the last a law that does not close round a circle, refused). Of the 37 that
+do not fit as asked, 8 built exactly and 26 offered a right suggestion. No
+false refusals, wrong treatments, invalid results or suggestions, or
+crashes; the run fails if any appears. The same on 1.1.1, but for
+`box-tiny-radius`, which stock chamfers validly there.
 
 ## Demo
 

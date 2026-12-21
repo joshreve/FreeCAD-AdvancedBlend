@@ -533,6 +533,25 @@ its length is not). Measured, 26.3:
   worker's ERROR dropped every offer of that request: the panel offered
   `step-sliver` nothing. Now sent without specs (only R5's are read back,
   and they are on the source).
+- **Chamfers, step 6: the corpus column (2026-12-20).** `--chamfer` runs a
+  fourth mode, `ours-chamfer`: the request as chamfers (`worker.chamfers_of`:
+  a radius law or taper becomes a chamfer whose distance follows it), solved
+  and, failing that, its suggestions judged by the oracle, then judged as
+  the fillet column is (`_judge_treatment(..., chamfer=True)`). Labels:
+  `Case.labels(chamfer)`, the fillet's unless `CHAMFER_LABELS` says
+  otherwise: the six D2 cases and three D5 steps accept R4 (the flat across)
+  in place of R3; `rib-root-meets-plate-edge` fits as a chamfer (stock's is
+  valid); `polygon-uprights` and `faceted-arch-creases` overflow as chamfers
+  (D3: a fillet reaches r cot(a/2), less than r, on their obtuse edges) and
+  `faceted-arch-one-crease` runs off its flat (D2). With the fillet labels
+  alone the run was already clean; the labels make it say what is right.
+  26.3: 65 valid (6 stock failures, 3 of stock's invalid ones, 18 of 19
+  varying), 37 overflow, 8 built exactly, 26 a right suggestion; 0 false
+  refusals, wrong treatments, returned or suggested invalid, crashes
+  (`CHAMFER_FAILURES` fail the run). 1.1.1 the same but `box-tiny-radius`.
+  Not built and not overflow: smooth runs (a rounded slab, a filleted box,
+  a shell's outer edges, sewn half cylinders), a pipe cross and tee, an
+  L-bracket left unsplit: issue #31.
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as
