@@ -131,11 +131,14 @@ def _chamfer_corners(shape, meeting):
     """Why chamfers meeting at corners cannot be cut together, or ``None``.
 
     A chamfer is flat across, so where convex ones meet, the union of their
-    wedges, each running the whole edge, cuts the mitre exactly: no patch.
+    wedges, each running the whole edge, cuts the mitre exactly: no patch;
+    where concave ones meet, the union of theirs fills the inside mitre.
     Straight edges between flat faces, square at their ends, so that each
-    wedge stops on the faces the other chamfers cross.
+    wedge stops on the faces the other chamfers cross. Not an outside
+    chamfer meeting an inside one at a corner: what one cuts the other fills,
+    and their union is not the corner either would make.
     """
-    edges = []
+    edges, convex = [], []
     for pair in meeting:
         for spec in pair:
             if not any(spec[0].isSame(e) for e in edges):
@@ -143,11 +146,14 @@ def _chamfer_corners(shape, meeting):
     for edge in edges:
         if not is_flat(shape, edge):
             return "chamfers meet at a corner where an edge is not straight between flat faces"
-        faces = geometry.adjacent_faces(shape, edge)
-        if not _convexity(shape, edge, faces):
-            return "chamfers meet at a corner of an inside edge"
         if _reaching_ends(shape, edge, (0.0, 1.0)) is not None:
             return "chamfers meet at a corner where an edge ends on a leaning wall"
+        convex.append(_convexity(shape, edge, geometry.adjacent_faces(shape, edge)))
+    for a, b in meeting:
+        i = next(k for k, e in enumerate(edges) if e.isSame(a[0]))
+        j = next(k for k, e in enumerate(edges) if e.isSame(b[0]))
+        if convex[i] != convex[j]:
+            return "an outside chamfer meets an inside one at a corner"
     return None
 
 
@@ -373,13 +379,19 @@ def build_chamfers(shape, specs, together=False):
     # Meeting at a corner, or running on into each other: cut one after
     # another, the next chamfer's faces would be the ones the last one cut.
     if pairs or together:
-        solids = []
+        # An outside chamfer's wedge is cut away, an inside one's filled in;
+        # the two never meet at a corner (``_chamfer_corners``).
+        cut, fill = [], []
         for spec in specs:
             built = wedge(shape, spec[0], _law(spec), profile_for(shape, spec))
             name_from_edge(built.solid, shape, spec[0])
-            solids.append(built.solid)
-        tool = solids[0] if len(solids) == 1 else solids[0].fuse(solids[1:])
-        return shape.cut(tool).copy().removeSplitter()
+            (cut if built.convex else fill).append(built.solid)
+        result = shape
+        if cut:
+            result = result.cut(cut[0] if len(cut) == 1 else cut[0].fuse(cut[1:]))
+        if fill:
+            result = result.fuse(fill[0] if len(fill) == 1 else fill[0].fuse(fill[1:]))
+        return result.copy().removeSplitter()
     result = shape
     for spec in specs:
         edges = geometry.locate(result, spec[0]) if result is not shape else [spec[0]]
@@ -1232,8 +1244,14 @@ def _swept(shape, edge, faces, law, profile, span):
     solids, ends = [], []
     for a, b in zip(cuts, cuts[1:], strict=False):
         profiles = [section(a + (b - a) * i / (count - 1)) for i in range(count)]
-        piece = _sweep_piece(Part.Edge(edge.Curve, a, b), axis, profiles)
-        if constant and not _solid(piece) and edge.Curve.TypeId == "Part::GeomCircle":
+        turns = constant and edge.Curve.TypeId == "Part::GeomCircle"
+        try:
+            piece = _sweep_piece(Part.Edge(edge.Curve, a, b), axis, profiles)
+        except Part.OCCError:
+            if not turns:
+                raise
+            piece = None  # where it reaches the centre, it raises or comes out bad
+        if turns and (piece is None or not _solid(piece)):
             piece = _revolved(edge.Curve, a, b, profiles[0])
         solids.append(piece)
         ends += [profiles[0], profiles[-1]]

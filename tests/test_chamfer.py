@@ -405,6 +405,46 @@ def test_chamfers_meeting_at_corners_are_mitred():
     assert every.Volume - box.makeChamfer(1.0, box.Edges).Volume == pytest.approx(8 / 12)
 
 
+def test_inside_chamfers_meeting_at_corners_fill_the_mitre():
+    """A pocket's floor edges, its upright ones left sharp: as stock's. A
+    shell's inside, three at each of 4 corners: the inside mitre, where
+    stock fills a twelfth of d^3 more in each."""
+    from freecad.blend import surface
+
+    shape, chamfers = _corpus_chamfers("pocket-floor")
+    built = surface.surface_built(shape, chamfers)
+    assert built.isValid()
+    assert built.Volume == pytest.approx(
+        shape.makeChamfer(2.0, [s[0] for s in chamfers]).Volume, abs=1e-6)
+
+    shape, chamfers = _corpus_chamfers("shell-inner")
+    built = surface.surface_built(shape, chamfers)
+    assert built.isValid() and len(built.Solids) == 1
+    stock = shape.makeChamfer(3.0, [s[0] for s in chamfers])
+    assert stock.Volume - built.Volume == pytest.approx(4 * 27 / 12, abs=1e-6)
+
+
+def test_a_tapered_chamfer_round_a_pockets_floor_is_built():
+    """Stock cannot vary a chamfer; round the floor, each edge from 2 to 1."""
+    from freecad.blend import geometry, surface, validate
+
+    shape, chamfers = _corpus_chamfers("pocket-floor")
+    taper = [(s[0], geometry.Chamfer(2.0, law=geometry.Law([(0, 2.0), (1, 1.0)])))
+             for s in chamfers]
+    built = surface.surface_built(shape, taper)
+    assert built.isValid() and validate.validate(built, source=shape, specs=taper)
+    constant = surface.surface_built(shape, chamfers)
+    assert shape.Volume < built.Volume < constant.Volume
+
+
+def test_an_outside_chamfer_meeting_an_inside_one_is_not_cut_together():
+    from freecad.blend import surface
+
+    shape, chamfers = _corpus_chamfers("l-bracket-inner-corner")
+    assert surface.applicable(shape, chamfers) == (
+        "an outside chamfer meets an inside one at a corner")
+
+
 def test_a_chamfer_running_off_its_face_is_not_built_as_asked():
     """A wall 1 mm thick at its top, a 2 mm chamfer on it: a flat would cut
     right across onto the far side. Valid, and not what was asked."""
@@ -533,6 +573,20 @@ def test_a_chamfer_reaching_an_arcs_centre_is_turned_round_it():
     # Measured: 2.5, 2.9 and 2.99, which the sweep builds, take 257.21,
     # 329.20 and 345.91, running smoothly up to it.
     assert shape.Volume - result.Volume == pytest.approx(347.7743, abs=1e-3)
+
+    # Away from the origin the sweep raises there instead of coming out bad.
+    import FreeCAD
+
+    from freecad.blend import strategies
+
+    again, chamfers = _corpus_chamfers("filleted-box-all-edges")
+    index = [next(i for i, e in enumerate(again.Edges) if e.isSame(s[0])) for s in chamfers]
+    moved = again.copy()
+    moved.translate(FreeCAD.Vector(250, 300, 0))
+    far, attempts = strategies.solve(moved, [(moved.Edges[i], s[1])
+                                             for i, s in zip(index, chamfers, strict=True)])
+    assert far is not None, strategies.explain(attempts)
+    assert far.Volume == pytest.approx(result.Volume, abs=1e-6)
 
 
 # --- when a chamfer does not fit: bridges and suggestions ---------------------
