@@ -259,11 +259,11 @@ def is_bridge(strategy):
 
 def applicable(strategy, specs):
     """OCCT's fillet cannot express a radius law or a G2 section, nor its
-    chamfer a distance that varies: those are the surface builder's. The
-    bridges make fillets only."""
+    chamfer a distance that varies: those are the surface builder's. Of
+    the bridges, those that change the part (R1, R2) take chamfers too."""
     if any(geometry.is_chamfer(spec) for spec in specs):
-        if is_bridge(strategy):
-            return False
+        if is_bridge(strategy) and not getattr(strategy, "chamfers", False):
+            return False  # R3 and rolling across ride a ball's arc
         if any(spec[1].law is not None for spec in specs if geometry.is_chamfer(spec)):
             return getattr(strategy, "builds_laws", False)  # OCCT's never varies
         return True

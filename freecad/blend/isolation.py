@@ -266,11 +266,10 @@ class Pending:
             candidate.importBrep(found["shape"])
             if not validation.validate(candidate, source=self.shape):
                 continue
-            offers.append(Suggestion(
-                found["recipe"], found["text"], candidate,
-                _worker.decode_specs(self.shape, found["edges"], found["radii"],
-                                     found["laws"]),
-                found["covers"], found["key"]))
+            specs = [] if found["edges"] is None else _worker.decode_specs(
+                self.shape, found["edges"], found["radii"], found["laws"])
+            offers.append(Suggestion(found["recipe"], found["text"], candidate, specs,
+                                     found["covers"], found["key"]))
         return offers
 
 

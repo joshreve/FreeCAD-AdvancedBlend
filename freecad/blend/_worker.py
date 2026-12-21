@@ -146,7 +146,12 @@ def suggest(job):
     for n, offer in enumerate(bridge.suggest(shape, specs, names=job.get("names"))):
         path = os.path.join(os.path.dirname(job["source"]), "suggestion-%d.brep" % n)
         offer.shape.exportBrep(path)
-        edges, radii, laws = encode_specs(shape, offer.specs)
+        try:
+            edges, radii, laws = encode_specs(shape, offer.specs)
+        except StopIteration:
+            # Its specs are on the part it changed (a sliver closed up), not
+            # on this one: only R5's are read back, and they are on this one.
+            edges = radii = laws = None
         _say("SUGG " + json.dumps({
             "recipe": offer.recipe, "text": offer.text, "key": offer.key,
             "covers": offer.edges, "shape": path,

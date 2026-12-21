@@ -195,7 +195,9 @@ def test_mixed_distances_build_with_a_part_chamfer():
     assert 1000 - result.Volume == pytest.approx(0.5 * 10 + 0.5 * 4 * 10)
 
 
-def test_chamfers_are_not_given_to_the_bridges():
+def test_chamfers_take_the_bridges_that_change_the_part_only():
+    """Suppress and restore, rejoin and trim change the part, not the blend's
+    section; the cliff and rolling across ride a ball's arc."""
     import Part
 
     from freecad.blend import bridge, geometry, strategies, surface
@@ -204,7 +206,9 @@ def test_chamfers_are_not_given_to_the_bridges():
     specs = [(box.Edges[0], geometry.Chamfer(1.0))]
     assert strategies.applicable(strategies.all_at_once, specs)
     assert strategies.applicable(surface.surface_built, specs)  # after OCCT's
-    assert not any(strategies.applicable(s, specs) for s in bridge.EXACT)
+    taken = [s.__name__ for s in (bridge.rejoined, *bridge.EXACT)
+             if strategies.applicable(s, specs)]
+    assert taken == ["rejoined", "bridge_r1", "bridge_r2"]
 
 
 def test_a_chamfer_crosses_to_the_worker_and_back():
@@ -291,7 +295,8 @@ def test_the_panel_refuses_a_chamfer_too_big_and_says_how_big(doc):
     model = panel.Model(box, ["Edge%d" % i for i in range(1, 13)], radius=6.0,
                         kind=panel.CHAMFER)
     report = model.check(isolation.NEVER)
-    assert not report.ok and not report.suggestions
+    assert not report.ok
+    assert {s.key for s in report.suggestions} == {"flat-across", "fit"}
     assert "can take up to 5.000 mm (asked 6.000)" in report.text()
     assert all(limit == pytest.approx(5.0) for limit in model.limits())
 
@@ -471,3 +476,124 @@ def test_the_panel_tapers_a_chamfer_and_the_object_keeps_it(doc):
     obj.Laws = ["0:1, 0.5:2, 1:1"]
     doc.recompute()
     assert obj.Shape.isValid() and advanced.is_chamfer(obj)
+
+
+# --- when a chamfer does not fit: bridges and suggestions ---------------------
+
+def _corpus_chamfers(name):
+    from corpus import cases
+    from freecad.blend import geometry
+
+    shape, specs, _note = cases.build(name)
+    return shape, [(s[0], geometry.Chamfer(geometry.largest(s))) for s in specs]
+
+
+def test_the_diagnosis_gives_each_face_its_own_distance():
+    """4 mm of face one side, 10 the other: 6 along the long face and 2 along
+    the short one fits; its fit is the larger distance that would."""
+    import Part
+
+    from freecad.blend import diagnosis
+
+    block = Part.makeBox(4, 10, 10)
+    edge, fits = _chamfer_on_x(block, 6.0, 2.0)
+    found = diagnosis.diagnose_edge(block, (edge, fits), [(edge, fits)])
+    assert found.fits_as_asked and found.fit == pytest.approx(10.0)
+    _, too_big = _chamfer_on_x(block, 2.0, 6.0)
+    found = diagnosis.diagnose_edge(block, (edge, too_big), [(edge, too_big)])
+    assert not found.fits_as_asked and found.fit == pytest.approx(4.0)
+    assert found.kind == diagnosis.CLIFF
+
+
+def test_a_concave_chamfer_by_a_hole_is_built_with_the_hole_suppressed():
+    from freecad.blend import strategies
+
+    shape, chamfers = _corpus_chamfers("hole-by-a-wall-foot")
+    result, attempts = strategies.solve(shape, chamfers)
+    assert result is not None, strategies.explain(attempts)
+    assert attempts[-1].name == "bridge_r1"
+    holes = [f for f in result.Faces if f.Surface.TypeId == "Part::GeomCylinder"]
+    assert holes  # the hole stands, not capped
+
+
+def test_two_chamfers_over_a_rib_are_offered_a_ridge():
+    """A 1 mm rib, 0.6 asked on both top edges: each takes half the top."""
+    from freecad.blend import bridge, diagnosis
+
+    shape, chamfers = _corpus_chamfers("rib-top")
+    found = diagnosis.diagnose(shape, chamfers, failed=True)
+    offers = bridge.suggest_flat_across(shape, chamfers, found)
+    assert [o.text for o in offers] == ["Meet the chamfers in a ridge across the narrow face"]
+    ridge = offers[0]
+    assert ridge.shape.isValid() and ridge.key == "flat-across"
+    for i in ridge.edges:
+        assert sorted((ridge.specs[i][1].distance, ridge.specs[i][1].other)) == \
+            pytest.approx([0.5, 0.6])
+    assert bridge.accepted(shape, chamfers, "flat-across") is not None
+
+
+def test_a_chamfer_past_a_narrow_face_is_offered_the_flat_right_across():
+    """A 4 mm chamfer on the lower edge of a 1 mm (1.414 across) chamfer: kept
+    4 down the wall, across the old chamfer to its top edge."""
+    from freecad.blend import bridge, diagnosis
+
+    shape, chamfers = _corpus_chamfers("chamfer-lower-edge-oversized")
+    found = diagnosis.diagnose(shape, chamfers, failed=True)
+    offer, = bridge.suggest_flat_across(shape, chamfers, found)
+    assert offer.text.startswith("Take the chamfer right across")
+    assert shape.Volume - offer.shape.Volume == pytest.approx(
+        0.5 * 4 * math.sqrt(2) * math.sin(math.radians(135)) * 30, rel=1e-6)
+
+
+def test_fitting_a_chamfer_keeps_its_proportion():
+    import Part
+
+    from freecad.blend import bridge, diagnosis
+
+    block = Part.makeBox(4, 10, 10)
+    edge, chamfer = _chamfer_on_x(block, 2.0, 6.0)  # 6 where there is 4
+    specs = [(edge, chamfer)]
+    offers = bridge.suggest_fit(block, specs, diagnosis.diagnose(block, specs, failed=True))
+    fitted = offers[0].specs[0][1]
+    assert fitted.ratio == pytest.approx(3.0)
+    assert fitted.other == pytest.approx(4.0 * bridge.FIT_MARGIN)
+    assert offers[0].text.startswith("Fit the distance")
+
+
+def test_suggestions_on_a_changed_part_come_back_from_the_worker():
+    """A sliver closed up: its suggestion's edges are on the part it changed.
+    The worker once dropped every offer over it (fillets too)."""
+    from corpus import cases
+    from freecad.blend import isolation
+
+    shape, specs, _note = cases.build("step-sliver")
+    offers = isolation.suggest(shape, specs)
+    assert any(o.key == "sliver" for o in offers)
+
+
+def test_the_panel_offers_chamfer_suggestions_and_keeps_the_one_taken(doc):
+    from freecad.blend import advanced, feature, isolation, panel
+
+    shape, chamfers = _corpus_chamfers("rib-top")
+    part = _part(doc, shape)
+    names = ["Edge%d" % next(i for i, e in enumerate(shape.Edges, 1) if e.isSame(s[0]))
+             for s in chamfers]
+    model = panel.Model(part, names, radius=0.6, kind=panel.CHAMFER)
+    report = model.check(isolation.NEVER)
+    assert not report.ok and report.why
+    keys = [s.key for s in report.suggestions]
+    assert "flat-across" in keys and "fit" in keys
+
+    model.apply(next(s for s in report.suggestions if s.key == "flat-across"))
+    report = model.check(isolation.NEVER)
+    assert report.ok and report.accepted is not None
+    obj = feature.write(doc, part, model.specs(), report.attempts, name="Chamfer",
+                        accept=model.accepted)
+    assert obj.Accept == "flat-across" and advanced.is_chamfer(obj)
+    assert obj.Shape.isValid() and "ridge" in obj.BridgeNote
+
+    model.as_asked()
+    model.apply(next(s for s in model.check(isolation.NEVER).suggestions if s.key == "fit"))
+    assert all(row.radius < 0.6 for row in model.rows[:2])
+    assert model.check(isolation.NEVER).ok
+

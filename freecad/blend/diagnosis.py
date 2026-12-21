@@ -314,6 +314,9 @@ def measurable(shape, edge):
 
 
 def _radius_at(spec, t):
+    """The blend's size at ``t``: a chamfer's larger distance there."""
+    if geometry.is_chamfer(spec):
+        return max(spec[1].at(t))
     if geometry.is_law(spec):
         return spec[1].at(t)
     if len(spec) == 3:
@@ -336,9 +339,18 @@ def diagnose_edge(shape, spec, specs):
     setback = _setback(inwards)
     if setback is None:
         return found
+    setbacks = [setback, setback]
+    if geometry.is_chamfer(spec):
+        # A chamfer meets each face its own distance away: per unit of its
+        # larger distance, that face's share of it.
+        chamfer = spec[1]
+        shares = [1.0, chamfer.ratio]
+        if geometry.first_index(shape, edge, chamfer) == 1:
+            shares.reverse()
+        setbacks = [s / max(shares) for s in shares]
 
     found.stations = stations = _stations(edge, faces)
-    for face, inward in zip(faces, inwards, strict=True):
+    for face, inward, setback in zip(faces, inwards, setbacks, strict=True):
         side = Side(face, inward, setback, [], [], [])
         straight = edge.Curve.TypeId == "Part::GeomLine"
         for t in stations:
@@ -422,7 +434,9 @@ def _share(spec, other, shape, side, i, point, t):
     blocker = side.blockers[i]
     theirs_faces = geometry.adjacent_faces(shape, blocker)
     theirs_setback = side.setback
-    if measurable(shape, blocker):
+    if geometry.is_chamfer(other):
+        theirs_setback = 1.0  # its distance, at most
+    elif measurable(shape, blocker):
         mid = _station_point(blocker, 0.5)
         inwards = [_inward(f, blocker, mid) for f in theirs_faces]
         if None not in inwards:

@@ -218,16 +218,13 @@ class Model:
 
         specs = self.specs()
         others = [row.edge for row in self.rows]
-        if self.chamfers:
-            return [feasibility.max_radius(
-                self.shape, spec[0], others,
-                geometry.chamfer_faces(self.shape, spec[0], spec[1])) for spec in specs]
         proven = self._proven.get(self.shape.hashCode(), {})
         limits = []
         for row, spec in zip(self.rows, specs, strict=True):
             fit = diagnosis.fit_radius(self.shape, spec, specs)
+            chamfer = self.chamfers and geometry.chamfer_faces(self.shape, spec[0], spec[1])
             limit = fit if fit is not None \
-                else feasibility.max_radius(self.shape, row.edge, others)
+                else feasibility.max_radius(self.shape, row.edge, others, chamfer)
             if row.name in proven:
                 built, failed = proven[row.name]
                 if fit is None or fit >= failed:
@@ -257,8 +254,6 @@ class Model:
         """Why each row does or does not fit: one line per row that does not."""
         from freecad.blend import diagnosis
 
-        if self.chamfers:
-            return []  # the diagnosis measures a rolling ball
         found = diagnosis.diagnose(self.shape, self.specs(), failed)
         return diagnosis.summary(found, self.names())
 
@@ -291,11 +286,6 @@ class Model:
             return Report(None, [], [], "Pick at least one edge.")
         if self.problems():
             return Report(None, [], self.names(), "\n".join(self.problems()))
-        if self.chamfers:
-            # No bridges or suggestions for chamfers yet: what the solver
-            # tried, and pre-flight's reason, say why.
-            result, attempts = isolation.choose(self.shape, self.specs(), mode)
-            return Report(result, attempts, self.names())
         if self.accepted:
             chosen = bridge.accepted(self.shape, self.specs(), self.accepted)
             if chosen is None:
@@ -320,7 +310,15 @@ class Model:
         """Take a suggestion: new radii for R5, a stored bridge for the rest."""
         if suggestion.key == "fit":
             for row, spec in zip(self.rows, suggestion.specs, strict=True):
-                if geometry.is_law(spec):
+                if geometry.is_chamfer(spec):
+                    # Both distances scaled together: an angle stays as it is.
+                    chamfer = spec[1]
+                    row.radius = chamfer.distance
+                    row.end = None
+                    row.law = list(chamfer.law.points) if chamfer.law else None
+                    if self.mode == TWO:
+                        row.other = chamfer.other
+                elif geometry.is_law(spec):
                     row.law = list(spec[1].points)
                 else:
                     row.law = None
@@ -343,7 +341,7 @@ class Model:
             specs = self.specs()
             advanced.write_chamfers(blend, self.shape, [s[1] for s in specs],
                                     [s[0] for s in specs], self.angles())
-            blend.Accept = ""
+            blend.Accept = self.accepted
             return
         blend.Kind = advanced.KINDS[0]
         blend.Radii = [row.radius for row in self.rows]
@@ -397,7 +395,7 @@ class Report:
     def text(self):
         if self.accepted is not None:
             return ("Works, with a bridge you accepted (%s):\n  %s\n"
-                    "'Blend as asked' goes back to the radii in the table."
+                    "'Blend as asked' goes back to the sizes in the table."
                     % (self.accepted.recipe, self.accepted.text))
         text = self._text()
         if self.why and not self.ok:
@@ -623,8 +621,6 @@ class TaskPanel:
         columns = self._columns()
         self.table.setColumnCount(len(columns))
         self.table.setHorizontalHeaderLabels([heading for _, heading in columns])
-        if chamfers:
-            self.offers.setVisible(False)
         self._fill()
 
     @staticmethod
@@ -818,8 +814,7 @@ class TaskPanel:
         self.suggestions.clear()
         for suggestion in self._offered:
             self.suggestions.addItem("%s  %s" % (suggestion.recipe, suggestion.text))
-        self.offers.setVisible((bool(self._offered) or bool(self.model.accepted))
-                               and not self.model.chamfers)
+        self.offers.setVisible(bool(self._offered) or bool(self.model.accepted))
 
     def _preview(self, index):
         """Ghost what the suggestion changes over the part, in the 3D view only."""

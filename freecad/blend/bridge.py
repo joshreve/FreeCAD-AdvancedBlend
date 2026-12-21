@@ -260,6 +260,7 @@ def bridge_r1(shape, specs):
 
 
 bridge_r1.bridge = True
+bridge_r1.chamfers = True  # suppress, chamfer, restore: a chamfer's as well
 bridge_r1.recipe = "R1"
 bridge_r1.label = "suppressed the feature in the way, blended, and restored it"
 bridge_r1.builds_laws = True  # the blend itself is the plain solver's
@@ -406,6 +407,7 @@ def rejoined(shape, specs):
 
 
 rejoined.bridge = True
+rejoined.chamfers = True
 rejoined.recipe = "R1"
 rejoined.label = "blended the edge whole through the hole that splits it, and cut the hole again"
 rejoined.builds_laws = True
@@ -456,6 +458,7 @@ def _fits_without_features(shape, specs, found):
 
 
 bridge_r2.bridge = True
+bridge_r2.chamfers = True
 bridge_r2.recipe = "R2"
 bridge_r2.label = "blended against the extended faces, trimming what was in the way"
 bridge_r2.builds_laws = True
@@ -1067,6 +1070,8 @@ def _fitted(spec, item):
     """The spec, shrunk to fit: a law where the room varies along the edge."""
     if item.fit is None or item.fits_as_asked:
         return spec
+    if geometry.is_chamfer(spec):
+        return _fitted_chamfer(spec, item)
     stations = [(t, f) for t, f in zip(item.stations, item.fits, strict=True)
                 if f is not None]
     need = [diagnosis._radius_at(spec, t) for t, _ in stations]
@@ -1077,6 +1082,48 @@ def _fitted(spec, item):
     points = [(0.0, sizes[0])] + [(t, s) for (t, _f), s in zip(stations, sizes, strict=True)]
     points.append((1.0, sizes[-1]))
     return (spec[0], geometry.Law(points, section))
+
+
+def _fitted_chamfer(spec, item):
+    """A chamfer shrunk to fit, both distances together (an angle stays an
+    angle): constant where the room is, else its first distance eased down
+    where it is tight, through the stations."""
+    chamfer = spec[1]
+    factors = []
+    for t, fit in zip(item.stations, item.fits, strict=True):
+        if fit is None:
+            continue
+        need = diagnosis._radius_at(spec, t)
+        factors.append((t, min(1.0, fit * FIT_MARGIN / need) if need > 0 else 1.0))
+    if not factors:
+        return spec
+    if max(f for _, f in factors) - min(f for _, f in factors) < 1e-9:
+        return (spec[0], _scaled_chamfer(chamfer, factors[0][1]))
+    points = [(t, chamfer.at(t)[0] * f) for t, f in factors]
+    points = [(0.0, points[0][1])] + points + [(1.0, points[-1][1])]
+    return (spec[0], geometry.Chamfer(chamfer.distance, chamfer.other, chamfer.first,
+                                      geometry.Law(points)))
+
+
+def _scaled_chamfer(chamfer, factor):
+    law = None if chamfer.law is None else geometry.Law(
+        [(t, d * factor) for t, d in chamfer.law.points])
+    return geometry.Chamfer(chamfer.distance * factor, chamfer.other * factor,
+                            chamfer.first, law)
+
+
+def _plain(spec, original):
+    """A fitted law's constant counterpart, the smallest it takes: what OCCT
+    can build alongside any neighbours."""
+    if geometry.is_chamfer(spec):
+        if spec[1].law is None or original[1].law is not None:
+            return spec
+        low = spec[1].law.smallest / spec[1].distance
+        return (spec[0], _scaled_chamfer(geometry.Chamfer(
+            spec[1].distance, spec[1].other, spec[1].first), low))
+    if geometry.is_law(spec) and not geometry.is_law(original):
+        return (spec[0], geometry.smallest(spec))
+    return spec
 
 
 def suggest_fit(shape, specs, found, names=None):
@@ -1090,9 +1137,7 @@ def suggest_fit(shape, specs, found, names=None):
     candidates = [fitted]
     # The laws need the surface builder; offer a plain radius too, the
     # smallest each edge needs, which OCCT can build with any neighbours.
-    plain = [(spec[0], geometry.smallest(spec)) if geometry.is_law(spec) and not
-             geometry.is_law(original) else spec
-             for spec, original in zip(fitted, specs, strict=True)]
+    plain = [_plain(spec, original) for spec, original in zip(fitted, specs, strict=True)]
     if any(a is not b for a, b in zip(plain, fitted, strict=True)):
         candidates.append(plain)
     for candidate in candidates:
@@ -1109,24 +1154,33 @@ def suggest_fit(shape, specs, found, names=None):
 
 
 def _describe_fit(candidate, specs, changed, names=None):
+    size = "distance" if any(geometry.is_chamfer(s) for s in specs) else "radius"
     parts = []
     for i in changed:
         spec = candidate[i]
         label = names[i] if names else "edge %d" % (i + 1)
-        if geometry.is_law(spec):
-            parts.append("%s eased from %.3g to %.3g where it is tight"
-                         % (label, geometry.largest(specs[i]), geometry.smallest(spec)))
+        if geometry.is_law(spec) or (geometry.is_chamfer(spec) and spec[1].law
+                                     and not specs[i][1].law):
+            low = spec[1].law.smallest if geometry.is_chamfer(spec) else geometry.smallest(spec)
+            high = specs[i][1].distance if geometry.is_chamfer(spec) else geometry.largest(specs[i])
+            parts.append("%s eased from %.3g to %.3g where it is tight" % (label, high, low))
+        elif geometry.is_chamfer(spec) and not spec[1].equal:
+            parts.append("%s at %.3g x %.3g" % (label, spec[1].distance, spec[1].other))
+        elif geometry.is_chamfer(spec):
+            parts.append("%s at %.3g" % (label, spec[1].distance))
         else:
             parts.append("%s at %.3g" % (label, geometry.largest(spec)))
     if len(parts) > 3:
-        return "Fit the radius to the room there is on %d edges" % len(parts)
-    return "Fit the radius to the room there is: " + "; ".join(parts)
+        return "Fit the %s to the room there is on %d edges" % (size, len(parts))
+    return "Fit the %s to the room there is: %s" % (size, "; ".join(parts))
 
 
 def _scaled(specs, factor):
     out = []
     for spec in specs:
-        if geometry.is_law(spec):
+        if geometry.is_chamfer(spec):
+            out.append((spec[0], _scaled_chamfer(spec[1], factor)))
+        elif geometry.is_law(spec):
             law = spec[1]
             out.append((spec[0], geometry.Law([(t, r * factor) for t, r in law.points],
                                               law.section)))
@@ -1162,8 +1216,9 @@ def _suggest_scaled(shape, specs, steps=(0.9, 0.75, 0.5, 0.25)):
         else:
             high = middle
     scaled = _scaled(specs, low)
-    return [Suggestion("R5", "Every radius at %.0f%% of what was asked (largest %.3g)"
-                       % (low * 100, max(geometry.largest(s) for s in scaled)),
+    size = "distance" if any(geometry.is_chamfer(s) for s in specs) else "radius"
+    return [Suggestion("R5", "Every %s at %.0f%% of what was asked (largest %.3g)"
+                       % (size, low * 100, max(geometry.largest(s) for s in scaled)),
                        shape=best, specs=scaled, edges=list(range(len(specs))), key="fit")]
 
 
@@ -1190,10 +1245,79 @@ def suggest_partial(shape, specs, found):
                        shape=result, specs=kept, edges=covered, key="partial")]
 
 
+# --- A chamfer's full round: the flat across the narrow face ------------------
+
+def _narrow_room(shape, spec, item):
+    """``(face index, room)`` where ``spec``'s chamfer runs off a face at a
+    sharp edge or across a sliver, and the room there is the same all along
+    (the far edge parallel); else ``None``."""
+    if item.kind not in (diagnosis.CLIFF, diagnosis.SLIVER_CLASS, diagnosis.OVERLAP):
+        return None
+    faces = geometry.adjacent_faces(shape, spec[0])
+    for side in item.sides:
+        if not side.face.isSame(item.face):
+            continue
+        widths = [w for w in side.widths if w is not None]
+        if not widths or max(widths) - min(widths) > 1e-6:
+            return None
+        index = 0 if side.face.isSame(faces[0]) else 1
+        return index, min(widths)
+    return None
+
+
+def suggest_flat_across(shape, specs, found):
+    """R4 for chamfers: a chamfer too wide for a narrow face takes the flat
+    right across it, its distance on the wall kept: to the face's far edge,
+    or, where a chamfer comes from that edge too, to the middle, the two
+    meeting in a ridge. Constant chamfers on straight or round edges whose
+    narrow face is the same width all along."""
+    if not specs or not all(geometry.is_chamfer(s) for s in specs):
+        return []
+    changed, new = [], list(specs)
+    for i, (spec, item) in enumerate(zip(specs, found, strict=True)):
+        if spec[1].law is not None or item.fits_as_asked:
+            continue
+        narrow = _narrow_room(shape, spec, item)
+        if narrow is None:
+            continue
+        index, room = narrow
+        if item.kind == diagnosis.OVERLAP:
+            if not any(s[0].isSame(item.blocker) for s in specs):
+                continue
+            room /= 2.0  # each to the middle: a ridge
+        faces = geometry.adjacent_faces(shape, spec[0])
+        d1, d2 = geometry.chamfer_faces(shape, spec[0], spec[1])
+        keep = (d2, d1)[index]  # on the other face, the wall
+        wall = faces[1 - index]
+        new[i] = (spec[0], geometry.Chamfer(keep, room,
+                                            geometry.first_point(shape, spec[0], wall)))
+        changed.append(i)
+    if not changed:
+        return []
+    together = all(surface.is_flat(shape, s[0]) for s in new)
+    try:
+        result = surface.build_chamfers(shape, new, together=together)
+    except Exception as exc:
+        geometry.reraise_fault(exc)
+        return []
+    if not _valid(result, shape, new):
+        return []
+    if any(found[i].kind == diagnosis.OVERLAP for i in changed):
+        text = "Meet the chamfers in a ridge across the narrow face"
+    elif len(changed) > 1:
+        text = ("Take %d chamfers right across their narrow faces, their distance on "
+                "the wall kept" % len(changed))
+    else:
+        text = "Take the chamfer right across the narrow face, its distance on the wall kept"
+    return [Suggestion("R4", text, shape=result, specs=new, edges=changed,
+                       key="flat-across")]
+
+
 MAKERS = {
     "partial": lambda shape, specs, found: suggest_partial(shape, specs, found),
     "sliver": lambda shape, specs, found: suggest_without_sliver(shape, specs, found),
     "full-round": lambda shape, specs, found: suggest_full_round(shape, specs, found),
+    "flat-across": lambda shape, specs, found: suggest_flat_across(shape, specs, found),
 }
 
 
@@ -1231,8 +1355,9 @@ def suggest(shape, specs, found=None, names=None):
     """
     found = found if found is not None else diagnosis.diagnose(shape, specs, failed=True)
     out = []
-    for maker in (suggest_partial, suggest_without_sliver, suggest_full_round,
-                  suggest_fit):
+    rounds = suggest_flat_across if any(geometry.is_chamfer(s) for s in specs) \
+        else suggest_full_round
+    for maker in (suggest_partial, suggest_without_sliver, rounds, suggest_fit):
         try:
             if maker is suggest_fit:
                 out += maker(shape, specs, found, names)

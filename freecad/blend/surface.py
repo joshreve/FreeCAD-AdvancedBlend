@@ -354,9 +354,17 @@ def _chamfers_built(shape, specs):
             if _varies(spec):
                 raise NotApplicable("edge %d's chamfer %s" % (i + 1, reason))
             return None
+    return build_chamfers(shape, specs)
+
+
+def build_chamfers(shape, specs, together=False):
+    """Cut ``specs``' chamfers, unchecked against the room on their faces:
+    for a suggestion that takes a flat to a face's far edge on purpose.
+    ``together``: every wedge on the part as it is, their union cut at once,
+    as where chamfers meet (straight edges between flat faces)."""
     meeting = any(geometry.shares_vertex(a[0], b[0]) and not smooth_join(a[0], b[0])
                   for i, a in enumerate(specs) for b in specs[i + 1:])
-    if meeting:
+    if meeting or together:
         solids = []
         for spec in specs:
             built = wedge(shape, spec[0], _law(spec), profile_for(shape, spec))

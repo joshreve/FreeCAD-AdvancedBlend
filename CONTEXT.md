@@ -509,6 +509,30 @@ its length is not). Measured, 26.3:
   reaches as far. Not yet: smooth runs (stock fails, and edge by edge fails
   at the joins), concave or curved corners, crossing a shallow crease
   (issue #31).
+- **Chamfers, step 5: bridges and suggestions (2026-12-20).** The
+  diagnosis measures chamfers: each face's setback is its share of the
+  larger distance (a chamfer meets a face its distance away, no cot), its
+  size the larger distance; another chamfer coming the other way counts at
+  its distance. So `fit_radius`, the panel's Up to and Why, and R1's search
+  for the feature in the way all read chamfers. Bridges marked `.chamfers`
+  (R1, `rejoined`, R2) take them; R3 and `bridge_across` do not (a ball's
+  arc). R1 builds `hole-by-a-wall-foot` and `hole-by-a-boss-root` as
+  chamfers exactly (the concave chamfer that would cap the hole).
+  Suggestions: R5 fits both distances together (`_fitted_chamfer`, a law of
+  the first distance where the room varies; the ratio kept); R4's
+  counterpart, `suggest_flat_across` (key `flat-across`): where the room on
+  a face ends at a cliff, sliver or another chamfer and is the same all
+  along, the chamfer keeps its distance on the wall and takes the narrow
+  face's width (half of it, a ridge, when a chamfer comes from the far
+  edge), built by `surface.build_chamfers` without the room check it is
+  meant to pass (straight edges together, as at corners). Checked: a 1 mm
+  rib at 0.6 a side, 0.5 each across the top; a 4 mm chamfer over a
+  1.414-wide one, exactly its triangle. Partial and sliver removal as
+  they are. **Worker bug, fillets too:** a suggestion whose specs are on
+  the part it changed (sliver removal) raised in `encode_specs`, and the
+  worker's ERROR dropped every offer of that request: the panel offered
+  `step-sliver` nothing. Now sent without specs (only R5's are read back,
+  and they are on the source).
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as

@@ -33,7 +33,12 @@ So the first job here is not exotic geometry. It is honesty.
   built as fillets are; a plain one is written as a native `Part::Chamfer`.
   Beyond stock: a distance that varies along the edge (an end distance, or a
   law), built from cross-sections as fillets' laws are, on straight edges
-  and curved ones alike.
+  and curved ones alike. When a chamfer does not fit, the panel says why
+  and offers what would: the distance fitted to the room (both faces'
+  together, so an angle stays an angle), the flat taken right across a
+  narrow face with its distance on the wall kept (or, where chamfers come
+  from both sides, meeting in a ridge), or a sliver removed. A hole in the
+  way is suppressed, chamfered past and restored, as for fillets.
 - **Pre-flight and diagnosis.** Measures how far each blend can reach across
   its faces, says what is in the way (a hole, another blend, the face's edge, a
   sliver) and the largest radius that fits, before OCCT is asked.
@@ -111,7 +116,9 @@ distance that varies along the edge, and where its chamfer fails. Where
 chamfers meet at a corner their wedges are cut together, a mitre. A chamfer
 that would run off its face at a sharp edge, across a sliver or into another
 chamfer is refused rather than built past it; a hole in the face it cuts
-through. The bridges are fillets' only, for now. The pre-flight and validator
+through. Of the bridges, those that change the part (R1, R2, rejoining an
+edge a hole splits) take chamfers too; the cliff and rolling across ride a
+ball's arc and are fillets' only. The pre-flight and validator
 know chamfers (`geometry.Chamfer`), and their baseline was measured first,
 as the fillets' was:
 
