@@ -18,32 +18,40 @@ jobs:
       - run: ruff check .
 
   test:
-    runs-on: ubuntu-latest
+    # The release this addon is built and checked against: FreeCAD 26.3's own
+    # Windows build. conda-forge's Linux build of 26.3 (Python 3.14) differs
+    # in geometry, and after a failing test its interpreter is left broken
+    # (warnings and re fail inside pytest) and the run hangs.
+    runs-on: windows-latest
+    timeout-minutes: 60
     defaults:
       run:
-        shell: bash -el {0}   # a login shell activates the micromamba environment
+        shell: bash
+    env:
+      FREECAD_7Z: https://github.com/FreeCAD/FreeCAD/releases/download/26.3/FreeCAD_26.3-Windows-x86_64.7z
     steps:
       - uses: actions/checkout@v5
-      # FreeCAD from conda-forge: importable as a module from the environment's
-      # Python, headless, no display needed. (The freecad/freecad Docker image
-      # this used to run in can no longer be pulled.)
-      - uses: mamba-org/setup-micromamba@v2
+      - uses: actions/cache@v4
+        id: freecad
         with:
-          environment-name: ci
-          create-args: freecad pytest
-          condarc: |
-            channels:
-              - conda-forge
-          cache-environment: true
+          path: freecad
+          key: freecad-26.3-windows-x86_64
+      - name: Download FreeCAD 26.3
+        if: steps.freecad.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL -o freecad.7z "$FREECAD_7Z"
+          7z x -y -ofreecad freecad.7z > /dev/null
+          rm freecad.7z
       - name: FreeCAD version
         run: |
-          echo "FREECAD_BIN=$CONDA_PREFIX/lib" >> "$GITHUB_ENV"
-          PYTHONPATH="$CONDA_PREFIX/lib" python -c "import FreeCAD; print(FreeCAD.Version()[:4])"
+          bin=$(cygpath -w "$(dirname "$(find "$PWD/freecad" -name FreeCAD.pyd -print -quit)")")
+          echo "FREECAD_BIN=$bin" >> "$GITHUB_ENV"
+          # Its own site-packages too: numpy, as FreeCAD itself has it.
+          "$bin/python.exe" -m venv --system-site-packages .venv
+          .venv/Scripts/python -c "import sys; sys.path.insert(0, sys.argv[1]); import FreeCAD; print(FreeCAD.Version()[:4])" "$bin"
       # Each failing test becomes an annotation on the run (readable without signing in).
-      - run: pip install pytest-github-actions-annotate-failures
-      - run: python -m pytest tests -q -rf
-        env:
-          QT_QPA_PLATFORM: offscreen
+      - run: .venv/Scripts/python -m pip install -q pytest pytest-github-actions-annotate-failures
+      - run: .venv/Scripts/python -m pytest tests -q -rf
 
   benchmark:
     runs-on: ubuntu-latest
