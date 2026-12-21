@@ -1,6 +1,6 @@
 # Corpus results: chamfers
 
-Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 143 s.
+Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 131 s.
 Every case as a stock `Part::Chamfer`, its distance the case's radius,
 beside a stock `Part::Fillet` of the same edges; both judged by
 `corpus/oracle.py`. *checks* is what this tool's pre-flight and
@@ -24,14 +24,14 @@ fit as asked is judged by its chamfer labels (`Case.labels`).
 | bad stock chamfers accepted | 0 |
 | good stock chamfers refused up front | 0 |
 | good stock chamfers rejected | 0 |
-| made: valid | 70 |
+| made: valid | 71 |
 | made: stock failures rescued | 11 |
-| made: bad stock chamfers rescued | 3 |
-| made: bad stock chamfers caught | 8 |
+| made: bad stock chamfers rescued | 4 |
+| made: bad stock chamfers caught | 7 |
 | made: beyond stock (varying), built | 18 |
 | made: beyond stock (varying), refused | 1 |
 | made: false refusals | 0 |
-| made: overflow cases | 38 |
+| made: overflow cases | 37 |
 | made: overflow rescued | 10 |
 | made: overflow offered a suggestion | 25 |
 | made: wrong treatment | 0 |
@@ -66,8 +66,8 @@ shell-outer-oversized              SILENTLY-INVALID    failed              refus
 shell-inner                        valid               valid               accepted    valid (all_at_once)
 shell-all-edges-2mm                valid               valid               accepted    valid (all_at_once)
 shell-all-edges-2mm-half-wall      failed              failed              no result   suggested (R4, R5)
-shell-all-edges-4mm-oversized      SILENTLY-INVALID    failed              no result   suggested (R4, R5)
-shell-outward-all-edges            SILENTLY-INVALID    SILENTLY-INVALID    rejected    refused after 5 tries
+shell-all-edges-4mm-oversized      SILENTLY-INVALID    failed              no result   suggested (R5)
+shell-outward-all-edges            SILENTLY-INVALID    SILENTLY-INVALID    rejected    valid (surface_built)
 plate-hole-top-edges               valid               valid               accepted    valid (all_at_once)
 plate-hole-near-edge               failed              failed              no result   valid (bridge_r1)
 pocket-floor                       valid               valid               accepted    valid (all_at_once)
@@ -81,7 +81,7 @@ l-bracket-large                    valid               valid               accep
 l-bracket-unsplit                  valid               failed              no result   valid (pre_healed)
 coplanar-boxes-unsplit             valid               valid               accepted    valid (all_at_once)
 step-sliver                        failed              failed              refused     suggested (R1, R4)
-step-sliver-all-edges              failed              failed              refused     suggested (R1, R4)
+step-sliver-all-edges              failed              failed              refused     suggested (R1)
 pipe-cross                         valid               SILENTLY-INVALID    rejected    refused after 4 tries
 pipe-tee                           valid               valid               accepted    valid (all_at_once)
 pipe-tee-equal                     valid               failed              no result   refused after 4 tries
@@ -144,7 +144,7 @@ chamfer-lower-edge-oversized       failed              failed              refus
 wall-foot-on-stairs                failed              failed              refused     suggested (R4, R5)
 sewn-half-cylinders                valid               SILENTLY-INVALID    rejected    refused after 1 try; offered R5
 sewn-half-cylinders-tilted         SILENTLY-INVALID    SILENTLY-INVALID    rejected    refused after 1 try; offered R5
-occt-1808-all-edges                failed              failed              no result   suggested (R4, R5)
+occt-1808-all-edges                failed              failed              no result   suggested (R5)
 occt-1822-oversized                CRASH               failed              refused     suggested (R4, R5)
 occt-1701-equal-radius             SILENTLY-INVALID    valid               accepted    valid (all_at_once)
 occt-1701-near-radius              valid               valid               accepted    valid (all_at_once)

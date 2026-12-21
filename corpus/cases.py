@@ -1009,6 +1009,10 @@ CHAMFER_LABELS = {
     # edges, a chamfer's far line on the top would meet itself past their
     # centres.
     "rounded-slab-top-oversized": ("D3", ("R5",)),
+    # Fits as chamfers: the outward corners are rounded, their seams have
+    # nothing to cut, and every chamfer has the room on its faces (0.4 on a
+    # 1 mm rim); the inside meets the rim at mixed corners, built as stock's.
+    "shell-outward-all-edges": ("", ()),
 }
 
 CASES = [dataclasses.replace(case, chamfer_overflow=CHAMFER_LABELS[case.name][0],

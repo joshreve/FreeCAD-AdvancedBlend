@@ -601,6 +601,29 @@ its length is not). Measured, 26.3:
   (FreeCAD numbered repeated labels, "fails011"). Stock's chamfer on
   `rounded-slab-top-oversized` is drawn spiking far past a bounding box
   that looks right, so it is hidden by name (`DRAWN_SPIKES`).
+- **Chamfers: mixed inside and outside corners (2026-12-21).** Stock's
+  corner where an inside chamfer ends square on a face whose two edges
+  along its faces are chamfered outside (an L-bracket's end, a shell's inner
+  rim), measured on a bare L: one flat face from the end face's corner
+  through the inside chamfer's cross-section `d` along it; the outside
+  chamfers stop where it starts, `d` from the corner. Built
+  (`surface.MixedCorner`, `mixed_corner`): the inside wedge filled whole,
+  the outside wedges on a span starting `d` short of the corner
+  (`_short_of`), then the tetrahedron beyond that face cut away, its corners
+  V + d u1 - d u2, V - d u1 + d u2, V + d (u1 + u2), V + 2d x + d (u1 + u2)
+  (x along the inside edge, u1 and u2 along the outside ones). Fill before
+  cut now. Same solid as stock's (no symmetric difference, the same 12
+  faces); `l-bracket-inner-corner`, `-large` and `shell-all-edges-2mm`
+  differ from stock by exactly their other corners' d^3/12 each. Only a
+  square corner, one distance, constant, ratio 1: elsewhere stock's corner
+  is not this plane, so those are refused by name (and the rib root that
+  meets a plate's edge, another arrangement). Corpus: `shell-outward-all-edges`
+  is built (its fillet label said overflow; as chamfers every edge has its
+  room, the rounded corners' seams nothing to cut: labelled fitting), 71
+  valid, 4 of stock's invalid ones rescued. R4's flat across is no longer
+  offered on `step-sliver-all-edges`, `occt-1808-all-edges` and
+  `shell-all-edges-4mm-oversized`: its two distances meet inside chamfers
+  at corners this does not build (R1 or R5 still offered).
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` (now `AdvancedBlend-fillet-demo.FCStd`)
   from 33 corpus cases: before, stock's Part

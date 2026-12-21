@@ -437,12 +437,65 @@ def test_a_tapered_chamfer_round_a_pockets_floor_is_built():
     assert shape.Volume < built.Volume < constant.Volume
 
 
-def test_an_outside_chamfer_meeting_an_inside_one_is_not_cut_together():
+def _l_end(d=2.0):
+    """An L, its inside edge and the end face's two edges along its faces."""
+    import Part
+
+    from freecad.blend import geometry
+
+    shape = Part.makeBox(20, 20, 4).fuse(Part.makeBox(20, 4, 20)).removeSplitter()
+
+    def find(test):
+        return next(e for e in shape.Edges if test(e.BoundBox))
+
+    edges = [
+        find(lambda b: b.XLength > 19 and abs(b.YMin - 4) < 1e-9 and abs(b.ZMin - 4) < 1e-9),
+        find(lambda b: b.XMax < 1e-9 and abs(b.ZMin - 4) < 1e-9 and b.ZLength < 1e-9
+             and b.YMin > 3.9),
+        find(lambda b: b.XMax < 1e-9 and abs(b.YMin - 4) < 1e-9 and b.YLength < 1e-9
+             and b.ZMin > 3.9),
+    ]
+    return shape, [(e, geometry.Chamfer(d)) for e in edges]
+
+
+def test_an_inside_chamfer_meeting_outside_ones_makes_stocks_corner():
+    """The inside chamfer's square end, the end face's edges chamfered: one
+    flat face from the end face's corner, as stock's, face for face."""
     from freecad.blend import surface
 
-    shape, chamfers = _corpus_chamfers("l-bracket-inner-corner")
-    assert surface.applicable(shape, chamfers) == (
-        "an outside chamfer meets an inside one at a corner")
+    shape, chamfers = _l_end()
+    built = surface.surface_built(shape, chamfers)
+    stock = shape.makeChamfer(2.0, [s[0] for s in chamfers])
+    assert built.isValid() and len(built.Faces) == len(stock.Faces)
+    assert built.cut(stock).Volume + stock.cut(built).Volume == pytest.approx(0, abs=1e-6)
+
+
+@pytest.mark.parametrize("name, corners", [
+    ("l-bracket-inner-corner", 10),  # 10 outside corners, 2 mixed
+    ("l-bracket-large", 10),
+    ("shell-all-edges-2mm", 8 - 4),  # 8 outside, 4 inside, 4 mixed at the rim
+])
+def test_parts_with_mixed_corners_differ_from_stock_only_at_the_others(name, corners):
+    """Stock's at the mixed corners; elsewhere the mitre, a twelfth of d^3
+    from stock's at each outside corner, and the other way at an inside one."""
+    from freecad.blend import surface
+
+    shape, chamfers = _corpus_chamfers(name)
+    built = surface.surface_built(shape, chamfers)
+    d = chamfers[0][1].distance
+    stock = shape.makeChamfer(d, [s[0] for s in chamfers])
+    assert built.isValid()
+    assert built.Volume - stock.Volume == pytest.approx(corners * d ** 3 / 12, abs=1e-6)
+
+
+def test_other_mixed_corners_are_refused_by_name():
+    from freecad.blend import geometry, surface
+
+    shape, chamfers = _l_end()
+    uneven = chamfers[:2] + [(chamfers[2][0], geometry.Chamfer(1.5))]
+    assert "different distances" in surface.applicable(shape, uneven)
+    shape, chamfers = _corpus_chamfers("rib-root-meets-plate-edge")
+    assert "other than an inside chamfer's square end" in surface.applicable(shape, chamfers)
 
 
 def test_a_chamfer_running_off_its_face_is_not_built_as_asked():
