@@ -574,8 +574,36 @@ its length is not). Measured, 26.3:
   exactly, 25 suggested; R1 now also builds `plate-hole-near-edge` and
   `blind-hole-near-edge` as chamfers. Fillets unchanged. Left: the shell's
   outer edges (through its 1 mm wall), sewn half cylinders, pipes.
+- **Chamfers: inside corners, and a chamfer demo (2026-12-21).**
+  `_chamfer_corners` lets inside (concave) chamfers meet at a corner:
+  `build_chamfers` cuts the outside wedges' union and fuses the inside
+  ones', so where inside chamfers meet their union fills the inside mitre.
+  `pocket-floor` as stock's exactly; `shell-inner` 4 x 27/12 less than
+  stock's, which fills a small triangle more at each corner (the inside
+  twin of item (c)); a taper round a pocket floor, which stock cannot vary,
+  built and validated. Refused: an outside chamfer meeting an inside one
+  at a corner ("an outside chamfer meets an inside one at a corner"): what
+  one cuts the other fills, and their union is not the corner (measured:
+  `l-bracket-inner-corner` and `rib-root-meets-plate-edge` differ from
+  stock by amounts no corner rule accounts for); built right, the fill
+  would come first and the outside chamfers run on along the edges it
+  makes. The corpora do not change: no case has inside chamfers meeting
+  where stock fails or the chamfer varies. **Sweep fix:** away from the
+  origin, a chamfer reaching an arc's centre (`filleted-box-all-edges`)
+  made the sweep raise ("gp_Dir() - input vector has zero norm") rather
+  than come out bad, so the revolve never ran; it now runs on either.
+  **Demo:** `demo/AdvancedBlend-demo.FCStd` renamed
+  `AdvancedBlend-fillet-demo.FCStd`; `make_demo.py --chamfer` builds
+  `AdvancedBlend-chamfer-demo.FCStd` from 34 cases (`CHAMFER_SECTIONS`,
+  stock from the worker's `stock-chamfer` mode, accepted suggestions by
+  `Case.labels(chamfer=True)`); as a macro it builds both
+  (`FREECAD_BLEND_DEMO_KIND` for one). Notes are named for their case
+  (FreeCAD numbered repeated labels, "fails011"). Stock's chamfer on
+  `rounded-slab-top-oversized` is drawn spiking far past a bounding box
+  that looks right, so it is hidden by name (`DRAWN_SPIKES`).
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
-  `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
+  `demo/AdvancedBlend-demo.FCStd` (now `AdvancedBlend-fillet-demo.FCStd`)
+  from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as
   a macro it runs itself in a process of its own, then opens the file to
   colour it): built in the GUI, every recompute re-ran each failed stock

@@ -113,8 +113,9 @@ The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 Made with the panel (above) by OCCT's chamfer, in the same strategies as
 fillets, and from cross-sections (a triangle each) where OCCT cannot: a
 distance that varies along the edge, and where its chamfer fails. Where
-chamfers meet at a corner their wedges are cut together, a mitre, and so
-are a smooth run's (a rounded slab's top), which stock cannot chamfer. A
+chamfers meet at a corner their wedges are cut together, a mitre (inside
+corners filled, a mitre too; not an outside chamfer meeting an inside one),
+and so are a smooth run's (a rounded slab's top), which stock cannot chamfer. A
 seam between faces that meet flat has nothing to cut and is left out; split
 faces are merged first, as for fillets. A chamfer
 that would run off its face at a sharp edge, across a sliver or into another
@@ -152,30 +153,44 @@ crashes; the run fails if any appears. The same on 1.1.1, but for
 
 ## Demo
 
-`demo/AdvancedBlend-demo.FCStd` shows 33 of the corpus's cases, before and
-after, in three sections: radius laws and G2 sections (stock cannot express
-them), parts where stock FreeCAD fails or returns an invalid solid and this
-tool builds the blend as asked, and parts where it offers a change to the
-part instead (accepted in the file). Each case is one row, left to right:
+Two files, before and after, from the corpus's cases:
+
+- `demo/AdvancedBlend-fillet-demo.FCStd`: 33 cases as fillets, in three
+  sections: radius laws and G2 sections (stock cannot express them), parts
+  where stock FreeCAD fails or returns an invalid solid and this tool builds
+  the blend as asked, and parts where it offers a change to the part instead
+  (accepted in the file).
+- `demo/AdvancedBlend-chamfer-demo.FCStd`: 34 cases as chamfers, the same
+  three sections: chamfers that vary along the edge, chamfers stock fails
+  or makes invalid (a rounded slab's top, holes by the edge, split faces),
+  and chamfers that do not fit, with the suggestion accepted (a flat across
+  the narrow face, a ridge, the distance eased).
+
+Each case is one row, left to right:
 
 - **grey**: the part, with the edges asked for in **red**;
-- **pink**: stock FreeCAD's Part Fillet, where it builds anything at all (a
-  fillet that fails is in the tree; recompute it to see its error);
+- **pink**: stock FreeCAD's Part Fillet (or Part Chamfer), where it builds
+  anything at all (one that fails is in the tree; recompute it to see its
+  error);
 - **green**: this tool's result, built as asked, or **amber** where a
   suggestion was accepted.
 
 Each result is the feature the panel writes (an AdvancedBlend, or a plain
-Part Fillet where one does), so double-click it to open the panel and change
-it. The short label over each object is spelled out in full in the tree.
-With the addon not installed the shapes still show, as stored.
+Part Fillet or Part Chamfer where one does), so double-click it to open the
+panel and change it. The short label over each object is spelled out in
+full in the tree. With the addon not installed the shapes still show, as
+stored.
 
-Two stock results are not shown: one (`occt-1822-oversized`) crashes the
-geometry kernel, and one (`rib-top`) is an invalid solid that hangs FreeCAD
-26.3 when it is drawn. To rebuild the file, run `demo/make_demo.py` as a
-macro (about a minute), or headless, without colours:
+Some stock results are not shown: in the fillet file, one
+(`occt-1822-oversized`) crashes the geometry kernel, and one (`rib-top`) is
+an invalid solid that hangs FreeCAD 26.3 when it is drawn; in both, an
+invalid one that spikes far past its part is built but hidden. To rebuild
+the files, run `demo/make_demo.py` as a macro (about a minute each), or
+headless, one at a time, without colours:
 
 ```bash
-python -I demo/make_demo.py demo/AdvancedBlend-demo.FCStd
+python -I demo/make_demo.py demo/AdvancedBlend-fillet-demo.FCStd
+python -I demo/make_demo.py --chamfer demo/AdvancedBlend-chamfer-demo.FCStd
 ```
 
 ## Roadmap
