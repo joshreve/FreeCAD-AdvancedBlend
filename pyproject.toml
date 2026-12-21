@@ -28,3 +28,10 @@ select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
 # %%-formatting is idiomatic throughout FreeCAD's own codebase, and these are
 # diagnostic and console strings where it reads better than .format().
 ignore = ["UP031"]
+
+[tool.ruff.lint.isort]
+# Stated, not detected: on a case-insensitive disk (Windows) ruff takes FreeCAD and
+# FreeCADGui for this repo's own freecad/ package, on Linux it does not, so CI and
+# a Windows checkout would sort imports differently.
+known-first-party = ["freecad"]
+known-third-party = ["FreeCAD", "FreeCADGui"]

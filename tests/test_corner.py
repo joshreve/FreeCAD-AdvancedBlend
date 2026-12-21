@@ -5,9 +5,8 @@ import pytest
 
 
 def _box_corner():
-    import Part
-
     import FreeCAD
+    import Part
 
     box = Part.makeBox(10, 10, 10)
     v = FreeCAD.Vector(10, 10, 10)

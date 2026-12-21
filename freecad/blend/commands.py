@@ -3,9 +3,8 @@
 """GUI commands. The interesting behaviour is in strategies/feasibility/validate."""
 import os
 
-import FreeCADGui
-
 import FreeCAD
+import FreeCADGui
 
 ICONS = os.path.join(os.path.dirname(__file__), "resources", "icons")
 

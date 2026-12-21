@@ -6,9 +6,8 @@ The classname here must match <classname> in package.xml.
 """
 import os
 
-import FreeCADGui
-
 import FreeCAD
+import FreeCADGui
 
 ICONS = os.path.join(os.path.dirname(__file__), "resources", "icons")
 TRANSLATE = FreeCAD.Qt.translate

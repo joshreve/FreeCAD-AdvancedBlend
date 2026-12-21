@@ -54,9 +54,9 @@ def test_volume_far_outside_the_fillets_budget_is_rejected():
 
 def test_concave_fillet_adds_material_and_passes():
     """A fillet in an inside corner fills it in. That is not an error."""
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import validate
 
     pocket = Part.makeBox(30, 30, 10).cut(

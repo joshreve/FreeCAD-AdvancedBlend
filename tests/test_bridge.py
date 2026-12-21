@@ -56,9 +56,9 @@ def test_a_blend_too_big_for_the_faces_themselves_is_not_bridged(doc):
 
 
 def test_the_zone_check_catches_a_change_far_from_the_edges():
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import bridge
 
     shape, specs = _case("hole-near-corner")
@@ -163,6 +163,7 @@ def test_applying_a_fit_rewrites_the_radii(doc):
 
 def test_an_accepted_bridge_is_parametric_and_survives_reopening(doc, tmp_path):
     import FreeCAD
+
     from freecad.blend import feature, isolation, panel
 
     part, names = _rib(doc)
@@ -303,6 +304,7 @@ def test_a_full_round_on_a_tapered_rib_is_tangent_to_its_slanted_walls():
 
 def test_expand_puts_the_fillet_before_a_hole_modelled_as_its_own_cut(doc):
     import FreeCAD
+
     from corpus import cases
     from freecad.blend import advanced, feature
 
@@ -334,9 +336,9 @@ def test_expand_puts_the_fillet_before_a_hole_modelled_as_its_own_cut(doc):
 def test_r3_ends_on_a_wall_whose_ends_lean(lean):
     """The cliff blend at the foot of a wall with leaning ends: cut square, it
     left a lump at one end and a notch at the other (their volumes cancel)."""
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import strategies
 
     v = FreeCAD.Vector
@@ -359,9 +361,8 @@ def test_r3_ends_on_a_wall_whose_ends_lean(lean):
 
 def _through(kind):
     """A part with a hole through an edge, the edge's pieces, and the hole."""
-    import Part
-
     import FreeCAD
+    import Part
 
     v = FreeCAD.Vector
     if kind == "foot":
@@ -427,9 +428,9 @@ def test_a_law_runs_over_the_whole_edge_a_hole_splits():
 
 
 def test_only_one_piece_or_a_boss_is_left_to_the_ordinary_ways():
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import bridge
 
     _part, _holes, shape, along = _through("through")
@@ -442,6 +443,7 @@ def test_only_one_piece_or_a_boss_is_left_to_the_ordinary_ways():
 
 def test_expand_puts_the_fillet_before_a_hole_through_the_edge(doc):
     import FreeCAD
+
     from freecad.blend import advanced, feature
 
     box = doc.addObject("Part::Box", "Box")
@@ -468,9 +470,8 @@ def test_expand_puts_the_fillet_before_a_hole_through_the_edge(doc):
 def _by_foot(kind):
     """A wall on a plate, a feature by the wall's foot, the foot, and the
     feature as a tool reaching up past where a 1.5 mm fillet would be."""
-    import Part
-
     import FreeCAD
+    import Part
 
     v = FreeCAD.Vector
     box = Part.makeBox(20, 20, 20)
@@ -522,6 +523,7 @@ def test_a_concave_blend_by_a_hole_leaves_it_open(kind, recipe):
 @pytest.mark.parametrize("section", ["circular", "g2"])
 def test_laws_and_g2_by_a_hole_leave_it_open(section):
     import FreeCAD
+
     from freecad.blend import strategies
     from freecad.blend.geometry import Law
 
@@ -541,9 +543,9 @@ def test_laws_and_g2_by_a_hole_leave_it_open(section):
 def test_a_small_hole_between_stations_is_found(x):
     """Stations are 2.8 mm apart on this 30 mm foot; a 1.2 mm hole between
     two of them is found by the station opposite its rim."""
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import diagnosis
 
     v = FreeCAD.Vector
@@ -566,9 +568,9 @@ def _station_point_x(item):
 def test_a_boss_root_by_a_hole_leaves_it_open():
     """A curved foot: its stations missed the hole, so nothing was tried
     but OCCT (invalid) and the surface builder (a lid, and it did not close)."""
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import strategies
 
     v = FreeCAD.Vector

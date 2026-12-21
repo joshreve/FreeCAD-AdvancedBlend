@@ -59,6 +59,7 @@ def test_the_blend_face_is_named_after_its_edge(doc):
 @pytest.mark.parametrize("edit", ["renumber", "split", "law"])
 def test_a_downstream_reference_follows_the_blend_face(doc, edit):
     import FreeCAD
+
     from freecad.blend import advanced
     from freecad.blend.geometry import Law
 
@@ -92,6 +93,7 @@ def test_a_downstream_reference_follows_the_blend_face(doc, edit):
 def test_a_swept_blend_round_a_circle_is_named_after_its_edge(doc):
     """A closed edge is swept in two halves: both faces carry the edge's name."""
     import FreeCAD
+
     from freecad.blend import advanced, surface
     from freecad.blend.geometry import Law
 
@@ -120,6 +122,7 @@ def test_an_open_swept_blend_is_named_after_its_edge(doc):
     """An open edge is swept on past its ends and trimmed: what is left of
     the blend carries the edge's name, however many pieces the trim leaves."""
     import FreeCAD
+
     from freecad.blend import advanced, surface
     from freecad.blend.geometry import Law
 

@@ -49,6 +49,7 @@ def test_builds_and_records_how(doc):
 
 def test_follows_its_edge_when_upstream_renumbers(doc):
     import FreeCAD
+
     from freecad.blend import advanced
 
     cut, cyl = _cut_box(doc)
@@ -66,6 +67,7 @@ def test_follows_its_edge_when_upstream_renumbers(doc):
 
 def test_finds_both_pieces_when_upstream_splits_its_edge(doc):
     import FreeCAD
+
     from freecad.blend import advanced
 
     cut, cyl = _cut_box(doc)
@@ -170,6 +172,7 @@ def test_a_radius_law_with_a_g2_section_is_parametric(doc):
 
 def test_editing_keeps_an_edge_the_link_lost(doc):
     import FreeCAD
+
     from freecad.blend import advanced, panel
 
     cut, cyl = _cut_box(doc)

@@ -14,9 +14,8 @@ def _box_edge():
 
 
 def _pocket_floor():
-    import Part
-
     import FreeCAD
+    import Part
 
     pocket = Part.makeBox(30, 30, 10).cut(Part.makeBox(10, 10, 5, FreeCAD.Vector(10, 10, 5)))
     floor = [e for e in pocket.Edges
@@ -124,9 +123,8 @@ def _cylinder():
 
 
 def _boss():
-    import Part
-
     import FreeCAD
+    import Part
 
     return Part.makeBox(20, 20, 5).fuse(
         Part.makeCylinder(4, 10, FreeCAD.Vector(10, 10, 5))).removeSplitter()
@@ -184,9 +182,9 @@ def test_a_law_round_a_circle(build, z, section):
 def test_a_law_round_a_smooth_spline_outline(where, law, section):
     """Sewn in, not cut: a cut along a B-spline with a circular law came back
     in kinked pieces or left the wedge behind (3 of 15 built)."""
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import surface, validate
     from freecad.blend.geometry import Law
 
@@ -216,9 +214,8 @@ def test_a_law_round_a_smooth_spline_outline(where, law, section):
 def _wavy(where):
     """An open spline edge: a wavy wall's top or foot (convex, ending on end
     walls 46 degrees off square), or a wavy rib's root on a plate (concave)."""
-    import Part
-
     import FreeCAD
+    import Part
 
     v = FreeCAD.Vector
     curve = Part.BSplineCurve()
@@ -272,9 +269,8 @@ def test_an_open_spline_edge_ends_on_its_walls_as_occt_does(where):
 def _wavy_bosses(kind):
     """The wavy wall with a boss at each end: its spline top (convex) or its
     foot on a plate (concave) ends on the bosses' cylinders."""
-    import Part
-
     import FreeCAD
+    import Part
 
     v = FreeCAD.Vector
     curve = Part.BSplineCurve()
@@ -320,9 +316,9 @@ def test_a_straight_edge_ends_on_leaning_walls_as_occt_does(lean, kind):
     """A straight edge's wedge ends square to it: on walls that lean, cut in,
     it left a sliver standing (or a lump, concave). Swept past and trimmed, it
     ends on the walls."""
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import surface, validate
     from freecad.blend.geometry import Law
 
@@ -347,9 +343,8 @@ def _ending(case):
     """Edges ending where #22 left them square: on a curved wall (a taller
     boss; a round end), on two walls (a point, a dent), on one wall a fuse
     left in two faces. Returns the shape and the edge."""
-    import Part
-
     import FreeCAD
+    import Part
 
     v = FreeCAD.Vector
     kind = "concave" if case.endswith("-concave") else "convex"
@@ -437,9 +432,9 @@ def test_laws_and_g2_end_on_those_walls_and_leave_the_part_alone(case, law, sect
 def test_a_corner_patch_edge_ends_on_its_far_wall_as_occt_does(far):
     """The corner's top-front edge runs on to a leaning wall or a boss: its
     wedge goes past and is trimmed there; at the corner, it stops for the patch."""
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import surface, validate
     from freecad.blend.geometry import Law
 
@@ -463,9 +458,9 @@ def test_a_corner_patch_edge_ends_on_its_far_wall_as_occt_does(far):
 @pytest.mark.parametrize("case, reason", [
     ("sphere", "curve across"), ("outline-corner", "meets itself at a corner")])
 def test_curved_edges_out_of_scope_say_why(case, reason):
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import surface
 
     if case == "sphere":
@@ -523,9 +518,8 @@ def _three(case):
     top front corner B: the top front edge ends where three walls meet.
     ``-foot``: turned over and stood on a plate, the front foot edge ends
     there, concave."""
-    import Part
-
     import FreeCAD
+    import Part
 
     v = FreeCAD.Vector
     q, p = {"point": ((22, 1, 4), (22, 5, 6)), "lopsided": ((23, 2, 2), (21, 6, 7)),
@@ -612,9 +606,8 @@ def _upright(case):
     (``-concave``: the foot on a plate) front edge running on into the round.
     ``round-end``: a block ending in a half cylinder its front face is
     tangent to. ``tall-boss``: the same cylinder standing taller than it."""
-    import Part
-
     import FreeCAD
+    import Part
 
     v = FreeCAD.Vector
     if case.startswith("rounded"):
@@ -677,9 +670,9 @@ def test_a_blend_ending_on_a_tangent_wall_leaves_the_boss_whole(law, section):
     lies behind the boss's surface is kept: nothing is taken from the boss,
     and a radius takes OCCT's volume with OCCT's face count, where OCCT's
     own solid is invalid."""
+    import FreeCAD
     import Part
 
-    import FreeCAD
     from freecad.blend import surface, validate
     from freecad.blend.geometry import Law
 

@@ -55,6 +55,7 @@ def decode_specs(shape, edges, radii, laws):
     """Specs from the job's edge indices, radius pairs and laws. A chamfer
     travels in its law's place, as ``["chamfer", d1, d2, first]``."""
     import FreeCAD
+
     from freecad.blend.geometry import Chamfer, Law
 
     all_edges = shape.Edges

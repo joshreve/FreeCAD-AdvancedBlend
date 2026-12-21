@@ -34,6 +34,7 @@ def stock(shape, specs, kind="Fillet"):
     instead, its distance the case's radius, both sides equal.
     """
     import FreeCAD
+
     from freecad.blend import geometry
 
     if any(geometry.is_law(spec) for spec in specs):
