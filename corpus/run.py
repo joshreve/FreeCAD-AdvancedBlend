@@ -182,6 +182,8 @@ def table(rows):
 def _freecad_version():
     proc = subprocess.run(
         [sys.executable, "-I", "-c",
+         "import os, sys\n"
+         "if os.environ.get('FREECAD_BIN'): sys.path.append(os.environ['FREECAD_BIN'])\n"
          "import FreeCAD; print('.'.join(FreeCAD.Version()[:3]))"],
         capture_output=True, text=True, cwd=ROOT,
     )
