@@ -113,7 +113,10 @@ The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 Made with the panel (above) by OCCT's chamfer, in the same strategies as
 fillets, and from cross-sections (a triangle each) where OCCT cannot: a
 distance that varies along the edge, and where its chamfer fails. Where
-chamfers meet at a corner their wedges are cut together, a mitre. A chamfer
+chamfers meet at a corner their wedges are cut together, a mitre, and so
+are a smooth run's (a rounded slab's top), which stock cannot chamfer. A
+seam between faces that meet flat has nothing to cut and is left out; split
+faces are merged first, as for fillets. A chamfer
 that would run off its face at a sharp edge, across a sliver or into another
 chamfer is refused rather than built past it; a hole in the face it cuts
 through. Of the bridges, those that change the part (R1, R2, rejoining an
@@ -139,10 +142,10 @@ cannot express. A case that does not fit as asked is judged by labels of its
 own where a chamfer differs from a fillet (`CHAMFER_LABELS` in
 `corpus/cases.py`): a chamfer reaches its full distance onto each face, so
 it may overflow where a fillet fits, and its answer to a cliff is the flat
-across the narrow face, not R3. On 26.3: 65 valid, among them 6 stock
+across the narrow face, not R3. On 26.3: 70 valid, among them 11 stock
 failures and 3 of stock's invalid chamfers, and 18 of the 19 varying ones
-(the last a law that does not close round a circle, refused). Of the 37 that
-do not fit as asked, 8 built exactly and 26 offered a right suggestion. No
+(the last a law that does not close round a circle, refused). Of the 38 that
+do not fit as asked, 10 built exactly and 25 offered a right suggestion. No
 false refusals, wrong treatments, invalid results or suggestions, or
 crashes; the run fails if any appears. The same on 1.1.1, but for
 `box-tiny-radius`, which stock chamfers validly there.

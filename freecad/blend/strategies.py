@@ -101,8 +101,10 @@ def build(shape, specs):
 
 def _chamfer(shape, specs):
     # A cone's apex or a sphere's pole has nothing to cut, and makeChamfer
-    # refuses it ("chamfer edge is degenerated") where makeFillet passes by.
-    specs = [spec for spec in specs if not _degenerate(spec[0])]
+    # refuses it ("chamfer edge is degenerated") where makeFillet passes by;
+    # nor has a seam between faces meeting flat, where it fails outright.
+    specs = [spec for spec in specs
+             if not _degenerate(spec[0]) and geometry.has_corner(shape, spec[0])]
     if not specs:
         return None
     sizes = [geometry.chamfer_faces(shape, spec[0], spec[1]) for spec in specs]
@@ -162,7 +164,9 @@ def in_passes(shape, passes):
     result = shape
     for specs in passes:
         if specs:
-            result = build(result, _relocate(result, specs))
+            built = build(result, _relocate(result, specs))
+            if built is not None:  # None: nothing in this pass to cut
+                result = built
     return result
 
 
@@ -206,7 +210,28 @@ def pre_healed(shape, specs):
     healed = healed.removeSplitter()
     if healed.isSame(shape) or len(healed.Faces) == len(shape.Faces):
         return None
-    return build(healed, _relocate(healed, specs))
+    # A seam between faces that meet flat is what healing takes away.
+    specs = [spec for spec in specs if geometry.has_corner(shape, spec[0])]
+    moved = _healed(healed, specs)
+    return None if moved is None else build(healed, moved)
+
+
+def _healed(healed, specs):
+    """``specs`` on the healed part, where an edge split by a seam is one
+    edge again: its halves go to the same edge, which takes one spec, or
+    ``None`` when the halves were asked for different sizes."""
+    moved = []
+    for spec in specs:
+        pieces = geometry.locate(healed, spec[0], extended=True)
+        if not pieces:
+            raise EdgeLost("an earlier fillet consumed an edge this one needed")
+        for piece in pieces:
+            same = [m for m in moved if m[0].isSame(piece)]
+            if not same:
+                moved.append((piece,) + tuple(spec[1:]))
+            elif tuple(same[0][1:]) != tuple(spec[1:]):
+                return None
+    return moved
 
 
 def smallest_first(shape, specs):

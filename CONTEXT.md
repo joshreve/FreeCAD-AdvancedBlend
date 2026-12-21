@@ -552,6 +552,28 @@ its length is not). Measured, 26.3:
   Not built and not overflow: smooth runs (a rounded slab, a filleted box,
   a shell's outer edges, sewn half cylinders), a pipe cross and tee, an
   L-bracket left unsplit: issue #31.
+- **Chamfers: smooth runs and seams (2026-12-20).** A smooth run of
+  chamfers (`rounded-slab-top`) is built as corners are: every wedge on the
+  part as it is, their union cut once (`build_chamfers`, now whenever the
+  edges share a vertex); one after another, the next chamfer's faces were
+  the ones the last had cut. Exact: 4.5 along 56 of straights plus the
+  corners' turn, 308.549. A chamfer on a circle across a face that runs in
+  to its centre may reach the centre, not past it (`_past_the_centre` in
+  `chamfer_overflow`): `rounded-slab-top-oversized` is a chamfer overflow
+  (`CHAMFER_LABELS`: D3, R5), where the fillet rolls over the corners. At
+  the centre exactly the sweep does not build; a constant section on a
+  circle is then revolved (`_revolved`): `filleted-box-all-edges`, 3 over a
+  fillet of 3. A seam between faces that meet flat (`geometry.has_corner`:
+  tangent faces, split coplanar ones) is left out of a chamfer, in
+  `strategies._chamfer` and `surface_built`; `makeChamfer` fails on it
+  outright. `pre_healed` drops seams before merging faces and maps an edge
+  split by one onto the merged edge (`locate(..., extended=True)`, one spec
+  per merged edge, declined if the halves differ): `l-bracket-unsplit`, the
+  same as stock on the merged part. `in_passes` skips a pass with nothing to
+  cut. Corpus 26.3: 70 valid (11 stock failures), 38 overflow, 10 built
+  exactly, 25 suggested; R1 now also builds `plate-hole-near-edge` and
+  `blind-hole-near-edge` as chamfers. Fillets unchanged. Left: the shell's
+  outer edges (through its 1 mm wall), sewn half cylinders, pipes.
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` from 33 corpus cases: before, stock's Part
   Fillet, and the feature the panel would write. Built headless always (as

@@ -314,6 +314,14 @@ def smallest(spec):
     return spec[1].smallest if is_law(spec) or is_chamfer(spec) else min(radii(spec))
 
 
+def has_corner(shape, edge):
+    """False where ``edge``'s two faces meet flat (a seam between tangent or
+    coplanar faces): a chamfer has nothing to cut there. True when the angle
+    cannot be measured."""
+    angle = wedge_angle(shape, edge)
+    return angle is None or angle < math.pi - TANGENT_ANGLE
+
+
 def is_degenerate(edge):
     return edge.Length < DEGENERATE
 

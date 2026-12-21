@@ -1005,6 +1005,10 @@ CHAMFER_LABELS = {
     "faceted-arch-creases": ("D3", ("R4", "R5")),
     # Runs off its flat at a crease the fillet rolls over.
     "faceted-arch-one-crease": ("D2", ("R4", "R5")),
+    # Past the corners' radius: a fillet rolls over the corners' smooth
+    # edges, a chamfer's far line on the top would meet itself past their
+    # centres.
+    "rounded-slab-top-oversized": ("D3", ("R5",)),
 }
 
 CASES = [dataclasses.replace(case, chamfer_overflow=CHAMFER_LABELS[case.name][0],

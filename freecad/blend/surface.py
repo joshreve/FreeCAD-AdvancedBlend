@@ -303,6 +303,12 @@ def surface_built(shape, specs):
     already tried, but loud for a radius law or G2 section, where this is the
     only builder and the person needs to know why it cannot.
     """
+    if any(geometry.is_chamfer(spec) for spec in specs):
+        # Nothing to cut where the faces meet flat, nor at a pole.
+        specs = [spec for spec in specs if geometry.has_corner(shape, spec[0])
+                 and not geometry.is_degenerate(spec[0])]
+        if not specs:
+            return None
     reason = applicable(shape, specs)
     if reason is not None:
         if any(geometry.is_law(spec) or _varies(spec) for spec in specs):
@@ -362,9 +368,11 @@ def build_chamfers(shape, specs, together=False):
     for a suggestion that takes a flat to a face's far edge on purpose.
     ``together``: every wedge on the part as it is, their union cut at once,
     as where chamfers meet (straight edges between flat faces)."""
-    meeting = any(geometry.shares_vertex(a[0], b[0]) and not smooth_join(a[0], b[0])
-                  for i, a in enumerate(specs) for b in specs[i + 1:])
-    if meeting or together:
+    pairs = [(a, b) for i, a in enumerate(specs) for b in specs[i + 1:]
+             if geometry.shares_vertex(a[0], b[0])]
+    # Meeting at a corner, or running on into each other: cut one after
+    # another, the next chamfer's faces would be the ones the last one cut.
+    if pairs or together:
         solids = []
         for spec in specs:
             built = wedge(shape, spec[0], _law(spec), profile_for(shape, spec))
@@ -405,6 +413,9 @@ def chamfer_overflow(shape, spec, specs):
     shares = (1.0, chamfer.ratio)
     if geometry.first_index(shape, edge, chamfer) == 1:
         shares = (chamfer.ratio, 1.0)
+    past = _past_the_centre(edge, faces, shares, spec)
+    if past is not None:
+        return past
     found = diagnosis.diagnose_edge(shape, (edge, geometry.largest(spec)),
                                     [(s[0], geometry.largest(s)) for s in specs])
     for side in found.sides:
@@ -423,6 +434,35 @@ def chamfer_overflow(shape, spec, specs):
             if need > room - 1e-9:
                 return ("%s: %.3f is asked where there is %.3f"
                         % (diagnosis.NAMES[kind], need, room))
+    return None
+
+
+def _past_the_centre(edge, faces, shares, spec):
+    """On a circular edge, a chamfer across a face that runs in toward the
+    circle's centre (a rounded corner's top, a boss's) cannot reach as far
+    as the centre: its far line would shrink to nothing and come back the
+    other way, as a fillet past its corner radius rolls over instead."""
+    if edge.Curve.TypeId != "Part::GeomCircle":
+        return None
+    centre, radius = edge.Curve.Center, edge.Curve.Radius
+    law = _law(spec)
+    for face, share in zip(faces, shares, strict=True):
+        point = point_at(edge, 0.5)
+        try:
+            normal = _normal(face, point)
+        except Exception:  # noqa: BLE001 - off the surface: say nothing
+            continue
+        if abs(normal.getAngle(edge.Curve.Axis) % math.pi) > 1e-6 and \
+                abs(normal.getAngle(edge.Curve.Axis) - math.pi) > 1e-6:
+            continue  # not across the circle's plane
+        toward = centre - point
+        inside = face.isInside(point + toward * (1e-3 / max(toward.Length, 1e-12)), 1e-7, True)
+        if not inside:
+            continue
+        need = law.largest * share
+        if need > radius + 1e-7:
+            return ("meets itself past the corner's centre: %.3f is asked where the "
+                    "corner's radius is %.3f" % (need, radius))
     return None
 
 
@@ -1171,7 +1211,10 @@ def _swept(shape, edge, faces, law, profile, span):
     convex = _convexity(shape, edge, faces)
     constant = all(abs(r - law.points[0][1]) < 1e-12 for _, r in law.points)
     first, last = _oriented(edge)
-    axis = _plane_of(edge).Axis
+    plane = _plane_of(edge)
+    if plane is None:
+        raise RuntimeError("the edge does not lie in a plane, so its wedge cannot be swept")
+    axis = plane.Axis
 
     def section(u):
         t = (u - first) / (last - first)
@@ -1189,7 +1232,10 @@ def _swept(shape, edge, faces, law, profile, span):
     solids, ends = [], []
     for a, b in zip(cuts, cuts[1:], strict=False):
         profiles = [section(a + (b - a) * i / (count - 1)) for i in range(count)]
-        solids.append(_sweep_piece(Part.Edge(edge.Curve, a, b), axis, profiles))
+        piece = _sweep_piece(Part.Edge(edge.Curve, a, b), axis, profiles)
+        if constant and not _solid(piece) and edge.Curve.TypeId == "Part::GeomCircle":
+            piece = _revolved(edge.Curve, a, b, profiles[0])
+        solids.append(piece)
         ends += [profiles[0], profiles[-1]]
     solid = solids[0] if len(solids) == 1 else solids[0].fuse(solids[1:]).removeSplitter()
     if solid.ShapeType == "Compound" and len(solid.Solids) == 1:
@@ -1199,6 +1245,21 @@ def _swept(shape, edge, faces, law, profile, span):
     if first > last:
         ends.reverse()
     return Wedge(solid, convex, (ends[0], ends[-1]), span)
+
+
+def _solid(shape):
+    return shape.ShapeType == "Solid" and shape.isValid() and shape.Volume > 0
+
+
+def _revolved(circle, a, b, profile):
+    """A constant section turned round a circle's axis from ``a`` to ``b``:
+    the same wedge a sweep makes, but it also builds where a corner of the
+    section sits on the axis (a chamfer reaching right to the centre), which
+    the sweep does not (measured, 26.3)."""
+    import Part
+
+    face = Part.Face(profile)
+    return face.revolve(circle.Center, circle.Axis, math.degrees(b - a)).Solids[0]
 
 
 def _sweep_piece(spine, axis, profiles):

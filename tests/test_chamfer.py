@@ -478,6 +478,63 @@ def test_the_panel_tapers_a_chamfer_and_the_object_keeps_it(doc):
     assert obj.Shape.isValid() and advanced.is_chamfer(obj)
 
 
+# --- smooth runs, seams and the corners' centres -----------------------------
+
+def _solved(name):
+    from freecad.blend import strategies
+
+    shape, chamfers = _corpus_chamfers(name)
+    result, attempts = strategies.solve(shape, chamfers)
+    assert result is not None, strategies.explain(attempts)
+    return shape, result, attempts[-1].name
+
+
+def test_a_chamfer_round_a_rounded_top_is_exact():
+    """3 round the top of a slab whose corners are 3 in radius, which stock
+    cannot build: a triangle of 4.5 along the 56 of straights, and turned
+    round the corners with its centroid 2 from their centres."""
+    shape, result, _ = _solved("rounded-slab-top")
+    assert result.isValid()
+    assert shape.Volume - result.Volume == pytest.approx(
+        4.5 * 56 + 2 * math.pi * 2 * 4.5, abs=1e-3)
+
+
+def test_a_chamfer_past_the_corners_radius_is_refused_and_fitted():
+    from freecad.blend import surface
+
+    shape, chamfers = _corpus_chamfers("rounded-slab-top-oversized")
+    arc = next(s for s in chamfers if s[0].Curve.TypeId == "Part::GeomCircle")
+    assert "past the corner's centre" in surface.chamfer_overflow(shape, arc, chamfers)
+
+
+def test_a_seam_between_faces_that_meet_flat_has_no_corner():
+    from freecad.blend import geometry
+
+    shape, chamfers = _corpus_chamfers("l-bracket-unsplit")
+    seams = [s for s in chamfers if not geometry.has_corner(shape, s[0])]
+    assert len(seams) == 6
+
+
+def test_split_faces_are_merged_and_chamfered_as_stock_does_merged():
+    shape, result, name = _solved("l-bracket-unsplit")
+    assert name == "pre_healed"
+    healed = shape.copy()
+    healed.fix(1e-7, 1e-7, 1e-7)
+    healed = healed.removeSplitter()
+    stock = healed.makeChamfer(2.0, healed.Edges)
+    assert result.Volume == pytest.approx(stock.Volume, abs=1e-6)
+
+
+def test_a_chamfer_reaching_an_arcs_centre_is_turned_round_it():
+    """3 over a fillet of 3: on its end faces the chamfer comes right to
+    the fillet's axis, where a sweep does not build."""
+    shape, result, name = _solved("filleted-box-all-edges")
+    assert name == "surface_built" and result.isValid()
+    # Measured: 2.5, 2.9 and 2.99, which the sweep builds, take 257.21,
+    # 329.20 and 345.91, running smoothly up to it.
+    assert shape.Volume - result.Volume == pytest.approx(347.7743, abs=1e-3)
+
+
 # --- when a chamfer does not fit: bridges and suggestions ---------------------
 
 def _corpus_chamfers(name):
