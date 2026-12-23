@@ -161,19 +161,23 @@ def _chamfer_corners(shape, meeting):
 
 
 class MixedCorner:
-    """Where an inside chamfer ends at a square end, and the end face's two
-    edges along its faces are chamfered outside, all at one distance ``d``:
-    the corner stock FreeCAD makes, one flat face. It runs from the end
-    face's corner through the inside chamfer's cross-section ``d`` along its
-    edge, so the outside chamfers start ``d`` from the corner and the
-    tetrahedron ``cut`` beyond that face is taken away (measured: the same
-    solid as stock's, face for face)."""
+    """Where an inside chamfer, one distance ``d`` on both its faces, ends at
+    a square end, and the end face's two edges along its faces are chamfered
+    outside alike: ``e`` on the end face, ``w`` on the inside chamfer's face.
+    The corner stock FreeCAD makes, one flat face: from the outside chamfers'
+    lines on the end face, ``d`` out from the corner, to the inside chamfer's
+    cross-section ``w`` along its edge. So the outside chamfers start ``d``
+    from the corner, and the tetrahedron ``cut`` beyond that face is taken
+    away (measured: the same solid as stock's, face for face). Two distances
+    on the inside chamfer, or outside ones unlike, and stock's corner face
+    is twisted."""
 
-    def __init__(self, point, inside, outside, cut):
+    def __init__(self, point, inside, outside, cut, distance):
         self.point = point
         self.inside = inside        # the inside chamfer's spec
         self.outside = outside      # the two outside ones'
         self.cut = cut
+        self.distance = distance    # the inside chamfer's, where the outside ones start
 
 
 def mixed_corner(shape, specs, point):
@@ -187,16 +191,26 @@ def mixed_corner(shape, specs, point):
     if len(inside) != 1 or len(outside) != 2:
         return ("an outside chamfer meets an inside one at a corner other than an inside "
                 "chamfer's square end with both its end face's edges chamfered")
-    sizes = set()
-    for spec in at:
-        chamfer = spec[1]
-        if chamfer.law is not None or abs(chamfer.ratio - 1.0) > 1e-9:
-            return ("an outside chamfer meets an inside one at a corner, and one of them "
-                    "varies or has two distances")
-        sizes.add(round(chamfer.distance, 9))
-    if len(sizes) != 1:
-        return "an outside chamfer meets an inside one at a corner, at different distances"
-    d = sizes.pop()
+    if any(spec[1].law is not None for spec in at):
+        return "an outside chamfer meets an inside one at a corner, and one of them varies"
+    if abs(inside[0][1].ratio - 1.0) > 1e-9:
+        return ("an outside chamfer meets an inside one at a corner, and the inside one "
+                "has two distances")
+    d = inside[0][1].distance
+    faces = geometry.adjacent_faces(shape, inside[0][0])
+    pairs = []  # each outside chamfer's (on the end face, on the inside's face)
+    for spec in outside:
+        own = geometry.adjacent_faces(shape, spec[0])
+        on = [any(f.isSame(g) for g in faces) for f in own]
+        if len(own) != 2 or sum(on) != 1:
+            return ("an outside chamfer meets an inside one at a corner, not along the "
+                    "inside chamfer's faces")
+        d1, d2 = geometry.chamfer_faces(shape, spec[0], spec[1])
+        pairs.append((d1, d2) if on[1] else (d2, d1))
+    (e, w), other = pairs
+    if abs(e - other[0]) > 1e-9 or abs(w - other[1]) > 1e-9:
+        return ("an outside chamfer meets an inside one at a corner, the two outside "
+                "ones unlike")
 
     def away(edge):
         far = max(edge.Vertexes, key=lambda v: (v.Point - point).Length).Point
@@ -205,19 +219,17 @@ def mixed_corner(shape, specs, point):
     x, u1, u2 = away(inside[0][0]), away(outside[0][0]), away(outside[1][0])
     if max(abs(x.dot(u1)), abs(x.dot(u2)), abs(u1.dot(u2))) > 1e-7:
         return "an outside chamfer meets an inside one at a corner that is not square"
-    faces = geometry.adjacent_faces(shape, inside[0][0])
     for spec in outside:
-        if not any(f.isSame(g) for f in faces for g in geometry.adjacent_faces(shape, spec[0])):
-            return ("an outside chamfer meets an inside one at a corner, not along the "
-                    "inside chamfer's faces")
         if spec[0].Length < 2 * d:
             return "an outside chamfer meets an inside one at a corner, on too short an edge"
-    corners = [point + u1 * d - u2 * d, point - u1 * d + u2 * d, point + (u1 + u2) * d,
-               point + x * (2 * d) + (u1 + u2) * d]
+    # The corner face, -(e/w)s + a + b = d - e in (x, u1, u2), meets the
+    # line a = b = d at s = w(d + e)/e.
+    corners = [point + u1 * d - u2 * e, point - u1 * e + u2 * d, point + (u1 + u2) * d,
+               point + x * (w * (d + e) / e) + (u1 + u2) * d]
     a, b, c, e = corners
     cut = Part.Solid(Part.Shell([Part.Face(Part.makePolygon([p, q, r, p]))
                                  for p, q, r in ((a, b, c), (a, b, e), (a, c, e), (b, c, e))]))
-    return MixedCorner(point, inside[0], outside, cut)
+    return MixedCorner(point, inside[0], outside, cut, d)
 
 
 def smooth_join(a, b):
@@ -496,7 +508,7 @@ def _short_of(spec, mixed):
     for corner in mixed:
         if not any(spec is s for s in corner.outside):
             continue
-        share = spec[1].distance / edge.Length
+        share = corner.distance / edge.Length
         if (edge.Vertexes[0].Point - corner.point).Length < 1e-7:
             first = share
         else:

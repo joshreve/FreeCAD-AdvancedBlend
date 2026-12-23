@@ -488,12 +488,50 @@ def test_parts_with_mixed_corners_differ_from_stock_only_at_the_others(name, cor
     assert built.Volume - stock.Volume == pytest.approx(corners * d ** 3 / 12, abs=1e-6)
 
 
+def _l_end_two(inside, on_end, on_wall):
+    """``_l_end``, the inside chamfer ``inside`` (on the base's top, on the
+    wall's front), the outside ones ``on_end`` on the end face and ``on_wall``
+    on the inside chamfer's faces."""
+    from freecad.blend import geometry
+
+    shape, chamfers = _l_end()
+    edge = chamfers[0][0]
+    top = next(f for f in geometry.adjacent_faces(shape, edge)
+               if abs(f.Surface.Axis.z) > 0.9)
+    out = [(edge, geometry.Chamfer(inside[0], inside[1],
+                                   geometry.first_point(shape, edge, top)))]
+    for edge, _chamfer in chamfers[1:]:
+        end = next(f for f in geometry.adjacent_faces(shape, edge)
+                   if abs(f.Surface.Axis.x) > 0.9)
+        out.append((edge, geometry.Chamfer(on_end, on_wall,
+                                           geometry.first_point(shape, edge, end))))
+    return shape, out
+
+
+@pytest.mark.parametrize("on_end, on_wall", [(1, 2), (3, 2), (1, 1), (2, 3), (3, 1),
+                                             (0.5, 3), (3, 0.5)])
+def test_outside_chamfers_with_two_distances_make_stocks_mixed_corner(on_end, on_wall):
+    """Outside chamfers alike, ``e`` on the end face and ``w`` on the inside
+    chamfer's: stock's one flat face, through the inside chamfer's
+    cross-section ``w`` along it, face for face."""
+    from freecad.blend import strategies, surface
+
+    shape, chamfers = _l_end_two((2, 2), on_end, on_wall)
+    built = surface.surface_built(shape, chamfers)
+    stock = strategies.build(shape, chamfers)
+    assert built.isValid() and len(built.Faces) == len(stock.Faces)
+    assert built.cut(stock).Volume + stock.cut(built).Volume == pytest.approx(0, abs=1e-6)
+
+
 def test_other_mixed_corners_are_refused_by_name():
     from freecad.blend import geometry, surface
 
     shape, chamfers = _l_end()
     uneven = chamfers[:2] + [(chamfers[2][0], geometry.Chamfer(1.5))]
-    assert "different distances" in surface.applicable(shape, uneven)
+    assert "the two outside ones unlike" in surface.applicable(shape, uneven)
+    # Stock's corner face is twisted with the inside chamfer's two distances.
+    shape, chamfers = _l_end_two((2, 1), 2, 2)
+    assert "the inside one has two distances" in surface.applicable(shape, chamfers)
     shape, chamfers = _corpus_chamfers("rib-root-meets-plate-edge")
     assert "other than an inside chamfer's square end" in surface.applicable(shape, chamfers)
 

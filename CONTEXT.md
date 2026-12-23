@@ -624,6 +624,23 @@ its length is not). Measured, 26.3:
   offered on `step-sliver-all-edges`, `occt-1808-all-edges` and
   `shell-all-edges-4mm-oversized`: its two distances meet inside chamfers
   at corners this does not build (R1 or R5 still offered).
+- **Chamfers: mixed corners with two distances (2026-12-22).** Measured on
+  the bare L against `Part::Chamfer`: with the inside chamfer one distance
+  `d`, and the outside ones alike, `e` on the end face and `w` on the
+  inside chamfer's faces, stock's corner is still one flat face, from the
+  outside chamfers' lines on the end face (`d` out from the corner) to the
+  inside chamfer's cross-section `w` along it; the outside chamfers still
+  stop `d` from the corner (the inside one's distance, not their own). Its
+  plane in (x, u1, u2) is -(e/w)s + a + b = d - e, so the tetrahedron's
+  corners are V + d u1 - e u2, V - e u1 + d u2, V + d (u1 + u2),
+  V + w(d + e)/e x + d (u1 + u2). Same solid as stock's for every (e, w)
+  tried (0.5 to 3), 12 faces. Two distances on the inside chamfer, or
+  outside ones unlike, and stock's corner face is twisted (its edges no
+  longer parallel): refused by name. R4's flat across is offered again on
+  `occt-1808-all-edges` and `shell-all-edges-4mm-oversized` (their rims keep
+  `d` on the wall). Not on `step-sliver-all-edges`: its inside chamfer has
+  two distances (1, 0.05) and a rim edge 0.05 long, and stock fails there
+  too (R1 still offered).
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` (now `AdvancedBlend-fillet-demo.FCStd`)
   from 33 corpus cases: before, stock's Part

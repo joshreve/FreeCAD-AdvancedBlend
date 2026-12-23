@@ -1,6 +1,6 @@
 # Corpus results: chamfers
 
-Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 131 s.
+Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 143 s.
 Every case as a stock `Part::Chamfer`, its distance the case's radius,
 beside a stock `Part::Fillet` of the same edges; both judged by
 `corpus/oracle.py`. *checks* is what this tool's pre-flight and
@@ -66,7 +66,7 @@ shell-outer-oversized              SILENTLY-INVALID    failed              refus
 shell-inner                        valid               valid               accepted    valid (all_at_once)
 shell-all-edges-2mm                valid               valid               accepted    valid (all_at_once)
 shell-all-edges-2mm-half-wall      failed              failed              no result   suggested (R4, R5)
-shell-all-edges-4mm-oversized      SILENTLY-INVALID    failed              no result   suggested (R5)
+shell-all-edges-4mm-oversized      SILENTLY-INVALID    failed              no result   suggested (R4, R5)
 shell-outward-all-edges            SILENTLY-INVALID    SILENTLY-INVALID    rejected    valid (surface_built)
 plate-hole-top-edges               valid               valid               accepted    valid (all_at_once)
 plate-hole-near-edge               failed              failed              no result   valid (bridge_r1)
@@ -144,7 +144,7 @@ chamfer-lower-edge-oversized       failed              failed              refus
 wall-foot-on-stairs                failed              failed              refused     suggested (R4, R5)
 sewn-half-cylinders                valid               SILENTLY-INVALID    rejected    refused after 1 try; offered R5
 sewn-half-cylinders-tilted         SILENTLY-INVALID    SILENTLY-INVALID    rejected    refused after 1 try; offered R5
-occt-1808-all-edges                failed              failed              no result   suggested (R5)
+occt-1808-all-edges                failed              failed              no result   suggested (R4, R5)
 occt-1822-oversized                CRASH               failed              refused     suggested (R4, R5)
 occt-1701-equal-radius             SILENTLY-INVALID    valid               accepted    valid (all_at_once)
 occt-1701-near-radius              valid               valid               accepted    valid (all_at_once)
