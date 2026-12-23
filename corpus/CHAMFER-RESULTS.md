@@ -1,6 +1,6 @@
 # Corpus results: chamfers
 
-Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 143 s.
+Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 142 s.
 Every case as a stock `Part::Chamfer`, its distance the case's radius,
 beside a stock `Part::Fillet` of the same edges; both judged by
 `corpus/oracle.py`. *checks* is what this tool's pre-flight and
@@ -12,23 +12,23 @@ fit as asked is judged by its chamfer labels (`Case.labels`).
 
 | | |
 |---|---|
-| cases | 105 |
+| cases | 106 |
 | stock chamfer valid | 38 |
 | stock chamfer silently invalid | 11 |
 | stock chamfer crashed | 0 |
 | stock chamfer failed loudly | 37 |
-| not expressible (a law) | 19 |
+| not expressible (a law) | 20 |
 | fillet valid, chamfer not | 13 |
 | chamfer valid, fillet not | 2 |
 | bad stock chamfers caught (refused or rejected) | 11 |
 | bad stock chamfers accepted | 0 |
 | good stock chamfers refused up front | 0 |
 | good stock chamfers rejected | 0 |
-| made: valid | 71 |
+| made: valid | 72 |
 | made: stock failures rescued | 11 |
 | made: bad stock chamfers rescued | 4 |
 | made: bad stock chamfers caught | 7 |
-| made: beyond stock (varying), built | 18 |
+| made: beyond stock (varying), built | 19 |
 | made: beyond stock (varying), refused | 1 |
 | made: false refusals | 0 |
 | made: overflow cases | 37 |
@@ -100,6 +100,7 @@ law-bulge                          n/a                 n/a                 n/a  
 law-ramp-concave                   n/a                 n/a                 n/a         valid (surface_built)
 g2-constant                        n/a                 n/a                 n/a         valid (all_at_once)
 g2-box-all-edges                   n/a                 n/a                 n/a         valid (all_at_once)
+g2-box-mixed-radii                 n/a                 n/a                 n/a         valid (all_at_once)
 g2-law-l-bracket                   n/a                 n/a                 n/a         valid (surface_built)
 law-on-a-circle                    n/a                 n/a                 n/a         valid (surface_built)
 law-on-a-circle-not-closing        n/a                 n/a                 n/a         refused after 1 try

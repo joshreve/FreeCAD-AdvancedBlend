@@ -6,7 +6,10 @@ Each blend stops short of the corner, at a cross-section, so the hole left at
 the corner is bounded by exact curves: the blends' end arcs (or G2 curves).
 The setback is where the blends' strips on each face cross, so the arcs meet
 end to end and the hole is an N-sided curved polygon. ``MakeFilling`` covers it
-with a patch tangent (G1) to every blend it borders.
+with a patch tangent (G1) to every blend it borders. Blends of different sizes
+cross each neighbour at a different distance along the edge: such a blend
+ends on a slanted plane through its two crossings instead (an ellipse on a
+circular blend, exact), so the end curves still meet end to end.
 
 What did not work, and why this does (measured, 26.3): a patch filling a hole
 cut by a sphere round the vertex has intersection curves for its boundary,
@@ -17,12 +20,10 @@ patch strays about 2e-4 at most on a 2 mm corner: its edges get a tolerance
 that covers that gap as BOP measures it, never above :data:`MAX_TOLERANCE`.
 
 Scope: every edge at the vertex blended, straight, between flat faces, all
-convex or all concave, and the same constant size there (circular or G2).
-Not yet, measured: different sizes (the end curves do not meet; a patch
-across the gap strays 1-3e-3 mm, past the cap, and stopping the blends
-further back makes it worse), and radius laws (``MakeFilling`` against a
-lofted law blend is an access violation, every case tried). Anything outside
-scope is not applicable, and the solver moves on.
+convex or all concave, each constant there (circular or G2), of any sizes.
+Not yet, measured: radius laws (``MakeFilling`` against a lofted law blend is
+an access violation, every case tried). Anything outside scope is not
+applicable, and the solver moves on.
 """
 import math
 
@@ -51,6 +52,11 @@ class Corner:
         self.convex = convex
         self.faces = list(faces)  # the flat faces meeting there
         self.setbacks = {}  # (spec_index, end) -> distance from the vertex
+        # (spec_index, end) -> (point, normal): the slanted plane a blend
+        # ends on where its neighbours differ in size, the normal away from
+        # the vertex; its wedge starts at ``setbacks``, short of the plane.
+        self.slants = {}
+        self.reach = {}  # (spec_index, end) -> farthest the end goes along the edge
 
 
 def plan(shape, specs, profile):
@@ -103,7 +109,6 @@ def plan(shape, specs, profile):
                     raise NotPatchable("a radius law runs into the corner")
             corner = Corner(vertex.Point, meeting, kinds.pop(), faces)
             _setbacks(shape, specs, corner, faces, profile)
-            _check_even(shape, specs, corner, profile)
             corners.append(corner)
     _check_lengths(specs, corners)
     return corners
@@ -114,22 +119,6 @@ def _constant(spec):
 
     law = surface._law(spec)
     return all(abs(r - law.points[0][1]) < 1e-12 for _, r in law.points)
-
-
-def _check_even(shape, specs, corner, profile):
-    """The blends must end where their strips cross on every face, so their
-    end curves meet end to end. Blends of different sizes cannot: each stops
-    at one distance but would need two, and the patch across the gap, along
-    a line on the face, strays 1-3e-3 mm (measured), past the tolerance cap."""
-    for face in corner.faces:
-        pair = [m for m in corner.members
-                if any(e.isSame(specs[m[0]][0]) for e in face.Edges)]
-        widths = [_width(shape, specs[i], end,
-                         _t(specs[i][0], end, corner.setbacks[(i, end)]), face, profile)
-                  for (i, end) in pair]
-        stops = [corner.setbacks[m] for m in pair]
-        if abs(widths[0] - widths[1]) > 1e-9 or abs(stops[0] - stops[1]) > 1e-9:
-            raise NotPatchable("the blends meeting at the corner differ in size")
 
 
 def _end_at(edge, vertex):
@@ -181,9 +170,16 @@ def _setbacks(shape, specs, corner, faces, profile):
     sin theta along edge i. Both blends ending there, their end curves share
     that point. Under a law the widths depend on where the blends stop, so
     this is repeated until it settles.
+
+    Where the two crossings of a blend are at different distances (its
+    neighbours differ in size), it ends on the plane through both, slanted
+    the least from square (``Corner.slants``). Measured on a box corner
+    (1, 2, 3): the patch strays 4.6e-4 at most, BOP clean; the old square
+    ends, one distance, left straight pieces on the faces and 1-3e-3.
     """
     members = corner.members
     setbacks = dict.fromkeys(members, 0.0)
+    crossings = {}
     for _ in range(PASSES):
         widths = {}
         for (j, end) in members:
@@ -193,10 +189,12 @@ def _setbacks(shape, specs, corner, faces, profile):
                     widths[(j, end, _key(face))] = _width(
                         shape, specs[j], end, t, face, profile)
         new = {}
+        crossings = {}
         for (i, end) in members:
             edge = specs[i][0]
             d_i = _direction(edge, end)
             best = 0.0
+            found = []
             for face in faces:
                 if not any(e.isSame(edge) for e in face.Edges):
                     continue
@@ -210,13 +208,35 @@ def _setbacks(shape, specs, corner, faces, profile):
                     raise NotPatchable("two blended edges meet nearly in line")
                 w_i = widths[(i, end, _key(face))]
                 w_j = widths[(j, e2, _key(face))]
-                best = max(best, (w_j + w_i * math.cos(theta)) / math.sin(theta))
+                s = (w_j + w_i * math.cos(theta)) / math.sin(theta)
+                best = max(best, s)
+                d_j = _direction(specs[j][0], e2)
+                found.append((s, corner.vertex + (d_i * w_j + d_j * w_i) * (1 / math.sin(theta))))
             new[(i, end)] = best
+            crossings[(i, end)] = found
         if all(abs(new[m] - setbacks[m]) < 1e-9 for m in members):
             setbacks = new
             break
         setbacks = new
     corner.setbacks = setbacks
+    corner.reach = dict(setbacks)
+    for member in members:
+        found = crossings[member]
+        if len(found) != 2 or abs(found[0][0] - found[1][0]) < 1e-9:
+            continue
+        d = _direction(specs[member[0]][0], member[1])
+        a, b = found[0][1], found[1][1]
+        chord = b - a
+        chord.normalize()
+        normal = d - chord * d.dot(chord)
+        normal.normalize()
+        # Where the plane meets the edge, and the crossings: the wedge's
+        # cross-section lies between them, so the plane cuts it in that range.
+        reaches = [(a - corner.vertex).dot(d), (b - corner.vertex).dot(d),
+                   (a - corner.vertex).dot(normal) / d.dot(normal)]
+        corner.slants[member] = (a, normal)
+        corner.setbacks[member] = 0.5 * max(min(reaches), 0.0)
+        corner.reach[member] = max(reaches)
 
 
 def _key(face):
@@ -226,7 +246,7 @@ def _key(face):
 
 def _check_lengths(specs, corners):
     for i, spec in enumerate(specs):
-        total = sum(c.setbacks.get((i, end), 0.0) for c in corners for end in (0, 1))
+        total = sum(c.reach.get((i, end), 0.0) for c in corners for end in (0, 1))
         if total >= spec[0].Length - 1e-6:
             raise NotPatchable("an edge is too short for the corners at its ends")
 
@@ -247,12 +267,17 @@ def build(shape, specs, wedges, corners):
     """Apply the wedges, then patch each corner. Returns the solid.
 
     ``wedges`` are ``surface.Wedge`` objects, one per spec, already truncated
-    by :func:`span`.
+    by :func:`span`; a slanted end is trimmed here, at its plane.
     """
     import Part
 
-    convex = [w.solid for w in wedges if w.convex]
-    concave = [w.solid for w in wedges if not w.convex]
+    size = 4 * shape.BoundBox.DiagonalLength
+    solids = [w.solid for w in wedges]
+    for corner in corners:
+        for (i, _end), (point, normal) in corner.slants.items():
+            solids[i] = _trimmed(solids[i], point, normal, size)
+    convex = [s for s, w in zip(solids, wedges, strict=True) if w.convex]
+    concave = [s for s, w in zip(solids, wedges, strict=True) if not w.convex]
     base = shape
     if convex:
         base = base.cut(convex)
@@ -264,12 +289,18 @@ def build(shape, specs, wedges, corners):
         boundary = []
         for (i, end) in corner.members:
             w = wedges[i]
+            blend = _blend_face(solids[i], specs[i][0])
+            if (i, end) in corner.slants:
+                cap = _cap(solids[i], *corner.slants[(i, end)])
+                caps.append(cap)
+                boundary.append((_shared(cap, blend), blend))
+                continue
             profile = w.ends[0] if end == 0 else w.ends[-1]
             caps.append(Part.Face(profile))
-            boundary.append((_bend(profile, specs[i][0]), _blend_face(w.solid, specs[i][0])))
+            boundary.append((_bend(profile, specs[i][0]), blend))
         sections = {surface_law(specs[i]).section for i, _ in corner.members}
-        patches.append(_patch(boundary, geometry.G2 if geometry.G2 in sections
-                              else geometry.CIRCULAR))
+        patches.append(_patch(boundary, SLANTED if corner.slants else
+                              geometry.G2 if geometry.G2 in sections else geometry.CIRCULAR))
 
     kept = [f for f in base.Faces if not _covered(f, caps, corners)]
     shell = Part.Shell(kept + patches)
@@ -294,6 +325,38 @@ def _bend(profile, edge):
     raise RuntimeError("a blend's end has no curve")
 
 
+def _trimmed(solid, point, normal, size):
+    """``solid`` with the side of the plane toward the corner taken off."""
+    import Part
+
+    plane = Part.makePlane(2 * size, 2 * size, point, normal)
+    plane.translate(point - plane.CenterOfMass)
+    kept = solid.cut(plane.extrude(normal * -size))
+    if len(kept.Solids) != 1:
+        raise RuntimeError("a blend's slanted end did not leave one solid")
+    return kept.Solids[0]
+
+
+def _cap(solid, point, normal):
+    """The trimmed wedge's face on its slanted plane."""
+    import Part
+
+    caps = [f for f in solid.Faces if f.Surface.TypeId == "Part::GeomPlane"
+            and abs(abs(f.Surface.Axis.dot(normal)) - 1) < 1e-9
+            and f.distToShape(Part.Vertex(point))[0] < 1e-7]
+    if len(caps) != 1:
+        raise RuntimeError("could not find a blend's slanted end")
+    return caps[0]
+
+
+def _shared(cap, blend):
+    """The end curve: the edge the cap shares with the blend face."""
+    for edge in cap.Edges:
+        if any(edge.isSame(e) for e in blend.Edges):
+            return edge
+    raise RuntimeError("a blend's slanted end has no curve")
+
+
 def _blend_face(solid, edge):
     faces = [f for f in solid.Faces if f.distToShape(edge)[0] > 1e-6]
     if len(faces) != 1:
@@ -308,10 +371,15 @@ def _blend_face(solid, edge):
 #: finer approximation leaves 6.8e-5, OCCT's own range, for 0.4 s more. A
 #: circular corner stays at degree 3 (3.5e-4): degree 4 strays further from
 #: the rolling ball's sphere (volume 1e-4 off OCCT's, from 4e-5). Higher
-#: settings were not better: some failed BOP.
+#: settings were not better: some failed BOP. A corner of different sizes,
+#: its ends slanted, at degree 3 with the finer approximation, circular or
+#: G2: the others failed BOP or strayed past the cap on one case or another
+#: (a box corner 0.5, 3, 1.5; a corner at 37 degrees; a G2 box 1, 2, 3).
+SLANTED = "slanted"
 PATCH = {
     "circular": ((3, 30, 3, False), None),
     "g2": ((4, 30, 3, False), (10, 15)),
+    SLANTED: ((3, 30, 3, False), (10, 15)),
 }
 
 
@@ -378,8 +446,12 @@ def _settle(solid, patches):
 #: the cap: the validator's BOP check has the last word).
 MARGIN = 1.5
 
-#: Points along an edge at which its gap is measured.
+#: Points along an edge at which its gap is measured, then the worst one's
+#: neighbourhood again, ``REFINE`` times: a patch's gap can peak sharply
+#: between samples (a box with edges 1, 2, 3: 1.0e-4 at 41 points, 1.53e-4
+#: at 801, and BOP measures the peak).
 SAMPLES = 41
+REFINE = 4
 
 
 def _surface_key(face):
@@ -399,10 +471,15 @@ def _gap(edge, face):
         return 0.0
     curve, first, last = found
     surface = face.Surface
-    worst = 0.0
-    for k in range(SAMPLES):
-        t = first + (last - first) * k / (SAMPLES - 1)
+
+    def gap(t):
         uv = curve.value(t)
-        u, v = uv.x, uv.y
-        worst = max(worst, surface.value(u, v).distanceToPoint(edge.valueAt(t)))
-    return worst
+        return surface.value(uv.x, uv.y).distanceToPoint(edge.valueAt(t))
+
+    lo, hi = first, last
+    worst = (0.0, first)
+    for _ in range(REFINE + 1):
+        step = (hi - lo) / (SAMPLES - 1)
+        worst = max([worst] + [(gap(lo + step * k), lo + step * k) for k in range(SAMPLES)])
+        lo, hi = max(first, worst[1] - step), min(last, worst[1] + step)
+    return worst[0]

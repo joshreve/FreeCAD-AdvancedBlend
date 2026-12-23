@@ -489,15 +489,18 @@ def test_bridges_keep_to_flat_faces():
     assert "not straight" in surface.applicable(shape, specs, curved=False)
 
 
-def test_meeting_edges_of_different_sizes_are_left_to_occt():
+def test_meeting_edges_of_different_sizes_are_patched():
+    """Once refused (the end curves did not meet): now their ends slant."""
     import Part
 
     from freecad.blend import surface
 
     box = Part.makeBox(10, 10, 10)
     specs = [(e, 1.0 + (i % 2)) for i, e in enumerate(box.Edges)]
-    assert "corner patch" in surface.applicable(box, specs)
-    assert surface.surface_built(box, specs) is None
+    assert surface.applicable(box, specs) is None
+    result = surface.surface_built(box, specs)
+    result.check(True)
+    assert result.isValid() and len(result.Solids) == 1
 
 
 def test_law_volume_lies_between_its_extremes_on_a_concave_edge():

@@ -87,15 +87,91 @@ def test_a_g2_box_has_patched_corners():
     assert max(e.Tolerance for e in result.Edges) < 1e-4
 
 
-@pytest.mark.parametrize("radii, why", [
-    ((1.0, 2.0, 3.0), "differ in size"),
-])
-def test_corners_out_of_scope_are_refused_before_building(radii, why):
-    from freecad.blend import surface
+def _part_fillet(shape, specs):
+    import FreeCAD
+
+    doc = FreeCAD.newDocument("corner")
+    try:
+        base = doc.addObject("Part::Feature", "Base")
+        base.Shape = shape
+        fillet = doc.addObject("Part::Fillet", "Fillet")
+        fillet.Base = base
+        fillet.Edges = [(next(k for k, c in enumerate(shape.Edges, 1) if c.isSame(e)), r, r)
+                        for e, r in specs]
+        doc.recompute()
+        return fillet.Shape.copy()
+    finally:
+        FreeCAD.closeDocument(doc.Name)
+
+
+@pytest.mark.parametrize("radii", [(1.0, 2.0, 3.0), (2.0, 2.0, 1.0), (0.5, 3.0, 1.5)])
+def test_a_corner_of_different_sizes_is_patched(radii):
+    """Each blend ends on the plane through its two crossings, slanted where
+    its neighbours differ: BOP clean, within half a cubic mm of OCCT's
+    corner (another shape: OCCT's own corner fill), the same away from it."""
+    import FreeCAD
+    import Part
+
+    from freecad.blend import corner, surface
 
     box, edges = _box_corner()
-    reason = surface.applicable(box, [(e, r) for e, r in zip(edges, radii, strict=True)])
-    assert reason and why in reason
+    specs = list(zip(edges, radii, strict=True))
+    result = surface.surface_built(box, specs)
+    assert _clean(result)
+    assert max(e.Tolerance for e in result.Edges) <= corner.MAX_TOLERANCE
+    stock = _part_fillet(box, specs)
+    assert result.Volume == pytest.approx(stock.Volume, abs=0.5)
+    away = box.cut(Part.makeBox(4, 4, 4, FreeCAD.Vector(6, 6, 6)))
+    assert result.common(away).Volume == pytest.approx(stock.common(away).Volume, abs=1e-6)
+
+
+def test_a_box_with_edges_of_three_sizes_is_patched_at_every_corner():
+    import Part
+
+    from freecad.blend import surface
+    from freecad.blend.geometry import G2, Law
+
+    box = Part.makeBox(10, 10, 10)
+    sizes = (1.0, 2.0, 3.0)
+    specs = [(e, sizes[k % 3]) for k, e in enumerate(box.Edges)]
+    result = surface.surface_built(box, specs)
+    assert _clean(result)
+    assert result.Volume == pytest.approx(_part_fillet(box, specs).Volume, abs=2.0)
+    assert _clean(surface.surface_built(box, [(e, Law([(0, r)], G2)) for e, r in specs]))
+
+
+def test_an_inside_corner_of_different_sizes_is_patched():
+    import FreeCAD
+    import Part
+
+    from freecad.blend import surface
+
+    room = Part.makeBox(20, 20, 20).cut(Part.makeBox(10, 10, 10, FreeCAD.Vector(10, 10, 10)))
+    v = FreeCAD.Vector(10, 10, 10)
+    edges = [e for e in room.Edges if any(x.Point.distanceToPoint(v) < 1e-7 for x in e.Vertexes)]
+    specs = list(zip(edges, (1.0, 2.0, 3.0), strict=True))
+    result = surface.surface_built(room, specs)
+    assert _clean(result)
+    assert result.Volume == pytest.approx(_part_fillet(room, specs).Volume, abs=0.5)
+
+
+def test_a_corner_that_is_not_square_is_patched():
+    """A prism's 37-degree corner, three sizes: the setbacks and crossings
+    at the faces' own angles."""
+    import FreeCAD
+    import Part
+
+    from freecad.blend import surface
+
+    points = [FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(12, 0, 0), FreeCAD.Vector(4, 9, 0)]
+    prism = Part.Face(Part.makePolygon(points + points[:1])).extrude(FreeCAD.Vector(0, 0, 8))
+    top = FreeCAD.Vector(12, 0, 8)
+    edges = [e for e in prism.Edges
+             if any(x.Point.distanceToPoint(top) < 1e-7 for x in e.Vertexes)]
+    specs = list(zip(edges, (0.8, 1.2, 1.6), strict=True))
+    result = surface.surface_built(prism, specs)
+    assert _clean(result)
+    assert result.Volume == pytest.approx(_part_fillet(prism, specs).Volume, abs=0.5)
 
 
 def test_a_law_into_a_corner_never_reaches_makefilling():

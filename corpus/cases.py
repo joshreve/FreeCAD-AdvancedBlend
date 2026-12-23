@@ -581,6 +581,14 @@ def _law(points, section="circular"):
     return radius
 
 
+def _g2_cycling(*radii):
+    """A constant G2 section, its size cycling through ``radii`` edge by edge."""
+    def radius(index, _edge):
+        from freecad.blend.geometry import G2, Law
+        return Law([(0, radii[index % len(radii)])], G2)
+    return radius
+
+
 def FRONT_LEFT_UPRIGHT(shape):
     """The upright edge at the box's origin corner."""
     return [e for e in VERTICAL_EDGES(shape)
@@ -818,6 +826,9 @@ CASES = [
          "A curvature-continuous section at a constant size."),
     Case("g2-box-all-edges", _box(), ALL_EDGES, _law([(0, 2)], "g2"),
          "A curvature-continuous section on every edge: eight corner patches."),
+    Case("g2-box-mixed-radii", _box(), ALL_EDGES, _g2_cycling(1.0, 2.0, 3.0),
+         "G2 on every edge at 1, 2 and 3: corners of different sizes, their "
+         "blends' ends slanted."),
     Case("g2-law-l-bracket", _l_bracket(), L_INSIDE_UPRIGHT,
          _law([(0, 2), (0.5, 4), (1, 2)], "g2"),
          "G2 with a law in the crook of an L."),

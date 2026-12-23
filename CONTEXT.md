@@ -709,8 +709,8 @@ profiles take one face normal for the whole edge.
 ## Corner patches (2026-12-17; first tried 2026-12-16)
 
 Shipped in `corner.py` for corners where every edge is blended, straight,
-between flat faces, all convex or all concave, and **the same constant size**
-(circular or G2). Each wedge stops short of the corner (`surface.wedge(...,
+between flat faces, all convex or all concave, and **each constant** there
+(circular or G2), of any sizes since 2026-12-22 (below). Each wedge stops short of the corner (`surface.wedge(...,
 span)`) where the blends' strips cross on each face, so the blends' end arcs
 meet end to end. `MakeFilling` covers the hole, G1 to each **wedge's** blend
 face (`setResolParam(3, 30, 3)`, `setConstrParam(1e-6, 1e-6, 0.001, 0.01)`;
@@ -733,12 +733,37 @@ third of it validation's BOP check.
 
 Measured and left out:
 
-- **Different sizes at a corner** (1, 2, 3): one stopping point per blend
-  cannot meet both its faces' crossings, so the hole has straight pieces on
-  the faces too. A patch with those pieces (G1 to the planes) builds, but
-  strays 1-3e-3 mm. Stopping the blends further back (1.3-2x) makes every
-  case worse, even the even one. Refused up front ("differ in size"); OCCT
-  builds constant unequal corners itself.
+- **Different sizes at a corner, square ends** (1, 2, 3): one stopping
+  point per blend cannot meet both its faces' crossings, so the hole has
+  straight pieces on the faces too. A patch with those pieces (G1 to the
+  planes) builds, but strays 1-3e-3 mm. Stopping the blends further back
+  (1.3-2x) makes every case worse, even the even one. **Done instead
+  (2026-12-22): slanted ends.** A blend whose two crossings (its strip
+  border meeting each neighbour's, at V + (w_j d_i + w_i d_j)/sin theta)
+  are at different distances ends on the plane through both, the one
+  slanted least from square (normal: the edge direction less its part along
+  the chord). Its wedge starts at half the nearest of the crossings and the
+  plane's meeting with the edge (`Corner.setbacks`), is trimmed by a
+  half-space there (`_trimmed`), and its end curve is the cap's edge on the
+  blend face (an ellipse on a circular blend: exact), so the end curves meet
+  end to end again. Even corners keep their square ends, untouched.
+  Patched at degree 3 with the finer approximation (10, 15) (`SLANTED`):
+  the circular and G2 settings each failed BOP or strayed past the cap on
+  one of a box corner (0.5, 3, 1.5), a 37-degree prism corner, a G2 box
+  1, 2, 3. Measured (26.3), all BOP clean, tolerance at most 8.3e-4:
+  box corners (1, 2, 3), (2, 2, 1), (3, 1, 1), (0.5, 3, 1.5) within 0.45 mm^3
+  of OCCT's corner (another shape) and the same away from it; a box with
+  every edge at 1, 2, 3 (892.70 to OCCT's 891.11; 2 s) and as G2; inside
+  corners (a room's, 1, 2, 3; a pocket's walls 1 and floor 2, within
+  0.05 mm^3). **`_gap` refines** round its worst sample (`REFINE`): a
+  patch's gap can peak between samples (1.0e-4 at 41 points, 1.53e-4 at
+  801, and BOP measures the peak), which left the 1, 2, 3 box's edges just
+  short. A boolean between our uneven corner and OCCT's own finds no common
+  volume (two near-coincident free-form corners); against anything else
+  (a box, a cylinder, OCCT's moved) it is right. Corpus:
+  `g2-box-mixed-radii` built (26.3 and 1.1). Not reached: R3's cliff
+  corners (#10), whose blends are built one by one and meet an unblended
+  upright at the corner.
 - **Radius laws into a corner**: `MakeFilling` against a lofted law blend is
   an **access violation** on every case tried. Refused up front, so it is
   never called. (Using the cut result's face instead of the wedge's as the
