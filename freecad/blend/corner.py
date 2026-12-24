@@ -20,10 +20,11 @@ patch strays about 2e-4 at most on a 2 mm corner: its edges get a tolerance
 that covers that gap as BOP measures it, never above :data:`MAX_TOLERANCE`.
 
 Scope: every edge at the vertex blended, straight, between flat faces, all
-convex or all concave, each constant there (circular or G2), of any sizes.
-Not yet, measured: radius laws (``MakeFilling`` against a lofted law blend is
-an access violation, every case tried). Anything outside scope is not
-applicable, and the solver moves on.
+convex or all concave (circular or G2), of any sizes, constant or not.
+Radius laws too: each blend's end curve is given to ``MakeFilling`` as its
+support face's own edge. A copy of it (the profile's) has no curve on the
+face, and against a lofted law blend that was an access violation in
+``build``. Anything outside scope is not applicable, and the solver moves on.
 """
 import math
 
@@ -35,7 +36,10 @@ MAX_TOLERANCE = 1e-3
 
 #: Fixed-point passes for the setbacks (the end radius may depend on where
 #: the blend stops, and that on the end radius; constant blends settle in two).
-PASSES = 6
+#: Under a law each pass shrinks the error by about the law's slope: 0.2 on a
+#: 10 mm edge's bulge 2-3-2, still 6e-4 out after 6 passes, the wedges' ends
+#: then not meeting. Unsettled after these, the corner is refused.
+PASSES = 60
 
 
 class NotPatchable(Exception):
@@ -102,23 +106,11 @@ def plan(shape, specs, profile):
                 kinds.add(surface._is_convex(shape, middle, normals))
             if len(kinds) != 1:
                 raise NotPatchable("convex and concave edges meet at the corner")
-            for j, _ in meeting:
-                if not _constant(specs[j]):
-                    # MakeFilling against a lofted law blend is an access
-                    # violation (26.3, every case tried): never ask it.
-                    raise NotPatchable("a radius law runs into the corner")
             corner = Corner(vertex.Point, meeting, kinds.pop(), faces)
             _setbacks(shape, specs, corner, faces, profile)
             corners.append(corner)
     _check_lengths(specs, corners)
     return corners
-
-
-def _constant(spec):
-    from freecad.blend import surface
-
-    law = surface._law(spec)
-    return all(abs(r - law.points[0][1]) < 1e-12 for _, r in law.points)
 
 
 def _end_at(edge, vertex):
@@ -168,8 +160,9 @@ def _setbacks(shape, specs, corner, faces, profile):
     On a face between edges i and j at angle theta, with strip widths w_i and
     w_j, the strips' inner borders cross at s_i = (w_j + w_i cos theta) /
     sin theta along edge i. Both blends ending there, their end curves share
-    that point. Under a law the widths depend on where the blends stop, so
-    this is repeated until it settles.
+    that point. Under a law the widths depend on where the strips cross,
+    face by face (a slanted end crosses its two neighbours at different
+    stations), so this is repeated until every crossing settles.
 
     Where the two crossings of a blend are at different distances (its
     neighbours differ in size), it ends on the plane through both, slanted
@@ -178,17 +171,20 @@ def _setbacks(shape, specs, corner, faces, profile):
     ends, one distance, left straight pieces on the faces and 1-3e-3.
     """
     members = corner.members
-    setbacks = dict.fromkeys(members, 0.0)
+    stations = {}  # (spec_index, end, face) -> where its strip crosses the other's there
+    for (j, end) in members:
+        for face in faces:
+            if any(e.isSame(specs[j][0]) for e in face.Edges):
+                stations[(j, end, _key(face))] = 0.0
     crossings = {}
     for _ in range(PASSES):
         widths = {}
-        for (j, end) in members:
-            t = _t(specs[j][0], end, setbacks[(j, end)])
-            for face in faces:
-                if any(e.isSame(specs[j][0]) for e in face.Edges):
-                    widths[(j, end, _key(face))] = _width(
-                        shape, specs[j], end, t, face, profile)
+        for (j, end, key) in stations:
+            face = next(f for f in faces if _key(f) == key)
+            t = _t(specs[j][0], end, stations[(j, end, key)])
+            widths[(j, end, key)] = _width(shape, specs[j], end, t, face, profile)
         new = {}
+        moved = {}
         crossings = {}
         for (i, end) in members:
             edge = specs[i][0]
@@ -209,15 +205,19 @@ def _setbacks(shape, specs, corner, faces, profile):
                 w_i = widths[(i, end, _key(face))]
                 w_j = widths[(j, e2, _key(face))]
                 s = (w_j + w_i * math.cos(theta)) / math.sin(theta)
+                moved[(i, end, _key(face))] = s
                 best = max(best, s)
                 d_j = _direction(specs[j][0], e2)
                 found.append((s, corner.vertex + (d_i * w_j + d_j * w_i) * (1 / math.sin(theta))))
             new[(i, end)] = best
             crossings[(i, end)] = found
-        if all(abs(new[m] - setbacks[m]) < 1e-9 for m in members):
-            setbacks = new
-            break
+        settled = all(abs(moved[k] - stations[k]) < 1e-9 for k in stations)
+        stations = moved
         setbacks = new
+        if settled:
+            break
+    else:
+        raise NotPatchable("the blends' stopping points at the corner do not settle")
     corner.setbacks = setbacks
     corner.reach = dict(setbacks)
     for member in members:
@@ -279,10 +279,12 @@ def build(shape, specs, wedges, corners):
     convex = [s for s, w in zip(solids, wedges, strict=True) if w.convex]
     concave = [s for s, w in zip(solids, wedges, strict=True) if not w.convex]
     base = shape
+    # Fused first: touching at the corner, law wedges cut at once left the
+    # part whole (26.3), each alone and their union cut right.
     if convex:
-        base = base.cut(convex)
+        base = base.cut(convex[0].fuse(convex[1:]) if len(convex) > 1 else convex[0])
     if concave:
-        base = base.fuse(concave)
+        base = base.fuse(concave[0].fuse(concave[1:]) if len(concave) > 1 else concave[0])
     caps = []
     patches = []
     for corner in corners:
@@ -297,7 +299,7 @@ def build(shape, specs, wedges, corners):
                 continue
             profile = w.ends[0] if end == 0 else w.ends[-1]
             caps.append(Part.Face(profile))
-            boundary.append((_bend(profile, specs[i][0]), blend))
+            boundary.append((_own(blend, _bend(profile, specs[i][0])), blend))
         sections = {surface_law(specs[i]).section for i, _ in corner.members}
         patches.append(_patch(boundary, SLANTED if corner.slants else
                               geometry.G2 if geometry.G2 in sections else geometry.CIRCULAR))
@@ -339,13 +341,14 @@ def _trimmed(solid, point, normal, size):
 
 def _cap(solid, point, normal):
     """The trimmed wedge's face on its slanted plane."""
-    import Part
-
+    # On the plane, not through the crossing: a law's loft runs between its
+    # stations a little off the strip border the crossing was found on.
     caps = [f for f in solid.Faces if f.Surface.TypeId == "Part::GeomPlane"
             and abs(abs(f.Surface.Axis.dot(normal)) - 1) < 1e-9
-            and f.distToShape(Part.Vertex(point))[0] < 1e-7]
+            and abs((f.Surface.Position - point).dot(normal)) < 1e-7]
     if len(caps) != 1:
-        raise RuntimeError("could not find a blend's slanted end")
+        raise RuntimeError("could not find a blend's slanted end (%d faces on its plane)"
+                           % len(caps))
     return caps[0]
 
 
@@ -355,6 +358,16 @@ def _shared(cap, blend):
         if any(edge.isSame(e) for e in blend.Edges):
             return edge
     raise RuntimeError("a blend's slanted end has no curve")
+
+
+def _own(face, curve):
+    """``face``'s own edge along ``curve``: ``MakeFilling`` needs the edge's
+    curve on its support, which a copy lacks (against a lofted law blend,
+    an access violation)."""
+    for edge in face.Edges:
+        if edge.distToShape(curve)[0] < 1e-7 and abs(edge.Length - curve.Length) < 1e-6:
+            return edge
+    raise RuntimeError("a blend's end curve is not an edge of its face")
 
 
 def _blend_face(solid, edge):

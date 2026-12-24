@@ -174,10 +174,47 @@ def test_a_corner_that_is_not_square_is_patched():
     assert result.Volume == pytest.approx(_part_fillet(prism, specs).Volume, abs=0.5)
 
 
-def test_a_law_into_a_corner_never_reaches_makefilling():
-    from freecad.blend import surface
+@pytest.mark.parametrize("points, section", [
+    ([(0, 2.0), (0.5, 3.0), (1, 2.0)], "circular"),  # even at the corner
+    ([(0, 1.0), (1, 2.5)], "circular"),
+    ([(0, 0.5), (1, 4.0)], "circular"),
+    ([(0, 1.0), (1, 2.5)], "g2"),
+])
+def test_a_law_into_a_corner_is_patched(points, section):
+    """Each end curve given as its loft's own edge (a copy, with no curve
+    on the loft, was an access violation in ``MakeFilling``)."""
+    from freecad.blend import corner, surface
     from freecad.blend.geometry import Law
 
     box, edges = _box_corner()
-    reason = surface.applicable(box, [(e, Law([(0, 1.0), (1, 2.0)])) for e in edges])
-    assert reason and "radius law" in reason
+    result = surface.surface_built(box, [(e, Law(points, section)) for e in edges])
+    assert _clean(result)
+    assert max(e.Tolerance for e in result.Edges) <= corner.MAX_TOLERANCE
+
+
+def test_a_box_of_ramps_lies_between_its_extremes():
+    """Every edge 1 to 2: ends of different sizes at every corner, slanted,
+    their crossings settled where each law is."""
+    import Part
+
+    from freecad.blend import surface
+    from freecad.blend.geometry import Law
+
+    box = Part.makeBox(10, 10, 10)
+    result = surface.surface_built(box, [(e, Law([(0, 1.0), (1, 2.0)])) for e in box.Edges])
+    assert _clean(result)
+    assert box.makeFillet(2.0, box.Edges).Volume < result.Volume \
+        < box.makeFillet(1.0, box.Edges).Volume
+
+
+def test_a_law_into_an_inside_corner_is_patched():
+    import FreeCAD
+    import Part
+
+    from freecad.blend import surface
+    from freecad.blend.geometry import Law
+
+    room = Part.makeBox(20, 20, 20).cut(Part.makeBox(10, 10, 10, FreeCAD.Vector(10, 10, 10)))
+    v = FreeCAD.Vector(10, 10, 10)
+    edges = [e for e in room.Edges if any(x.Point.distanceToPoint(v) < 1e-7 for x in e.Vertexes)]
+    assert _clean(surface.surface_built(room, [(e, Law([(0, 1.0), (1, 2.5)])) for e in edges]))

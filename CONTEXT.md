@@ -709,8 +709,9 @@ profiles take one face normal for the whole edge.
 ## Corner patches (2026-12-17; first tried 2026-12-16)
 
 Shipped in `corner.py` for corners where every edge is blended, straight,
-between flat faces, all convex or all concave, and **each constant** there
-(circular or G2), of any sizes since 2026-12-22 (below). Each wedge stops short of the corner (`surface.wedge(...,
+between flat faces, all convex or all concave (circular or G2): of one
+constant size, of any sizes since 2026-12-22, or under a law since
+2026-12-23 (below). Each wedge stops short of the corner (`surface.wedge(...,
 span)`) where the blends' strips cross on each face, so the blends' end arcs
 meet end to end. `MakeFilling` covers the hole, G1 to each **wedge's** blend
 face (`setResolParam(3, 30, 3)`, `setConstrParam(1e-6, 1e-6, 0.001, 0.01)`;
@@ -764,10 +765,27 @@ Measured and left out:
   `g2-box-mixed-radii` built (26.3 and 1.1). Not reached: R3's cliff
   corners (#10), whose blends are built one by one and meet an unblended
   upright at the corner.
-- **Radius laws into a corner**: `MakeFilling` against a lofted law blend is
-  an **access violation** on every case tried. Refused up front, so it is
-  never called. (Using the cut result's face instead of the wedge's as the
-  support is one too, even at constant radius.)
+- **Radius laws into a corner**: `MakeFilling` against a lofted law blend
+  was an **access violation** on every case tried. **Done 2026-12-23.** The
+  crash was the curve, not the support: each end curve was the profile
+  wire's edge, a copy with no curve on the support face; against a ruled
+  constant wedge OCCT got by, against a loft `build` dereferenced nothing.
+  Given the blend face's own edge (`_own`), every law builds. Two more
+  things a law needed: the setbacks' fixed point converges by about the
+  law's slope per pass (0.2 for a bulge 2-3-2 on 10 mm: 6e-4 out after the
+  old 6 passes, the wedges' ends then not meeting), now up to 60 passes and
+  refused unsettled, each crossing iterated at its own station on its own
+  face (a slanted end crosses its neighbours at different stations, where a
+  law is different); and the wedges fused before the cut (three touching
+  law wedges cut at once left the box whole, though each alone and their
+  union cut right). The slanted cap is found by its plane, not through the
+  crossing (a loft runs a little off the strip border between stations).
+  Measured (26.3), all BOP clean, tolerance at most 5.3e-4: a box corner
+  under a bulge 2-3-2, ramps 1-2.5 and 0.5-4, circular and G2; a law beside
+  constant edges; a room's inside corner; the 37-degree prism corner; every
+  edge of a box at the bulge (6 s) and at a ramp 1-2 (945.14, between r 2's
+  907.40 and r 1's 975.55). Corpus: `law-at-a-corner` built (26.3 and 1.1),
+  19 of the 20 beyond stock.
 - The 2026-12-16 attempt cut a sphere round the vertex: the hole's edges are
   then intersection curves, and BOP rejects them (InvalidCurveOnSurface)
   whatever tolerance sewing gives them. Bounded by the blends' own end

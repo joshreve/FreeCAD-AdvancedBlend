@@ -66,8 +66,8 @@ So the first job here is not exotic geometry. It is honesty.
   points, and a curvature-continuous (G2) cross-section, built from surfaces.
   For now on straight edges between flat faces. Where such blends meet at a
   corner, a patch tangent to all of them closes it, when each is constant
-  there, of any sizes (a G2 box, every edge at 1, 2 and 3: yes; a law into a
-  corner: not yet).
+  there, of any sizes, or follows a law into it (a G2 box, every edge at 1, 2
+  and 3; a box whose every edge runs from 1 to 2).
 - **Edits upstream survive.** A plain fillet is written as a native
   `Part::Fillet`. Anything more is an *AdvancedBlend*, which re-solves on
   recompute and keeps its edges when an upstream change renumbers them, and
@@ -95,7 +95,7 @@ are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
 | stock crashes in the kernel (#1822; #1808 too on 1.1.1) | 1 (2 on 1.1.1) |
 | ... crashes here | 0 |
 | cases stock builds correctly that this refuses | 0 |
-| radius laws and G2 sections built (stock cannot express them) | 18 of 20 |
+| radius laws and G2 sections built (stock cannot express them) | 19 of 20 |
 | requests that do not fit: built exactly (a bridge, or swept) | 15 of 35 |
 | ... offered a validated alternative instead | 18 of 35 |
 | invalid results returned, or suggested | 0 |
@@ -202,7 +202,7 @@ python -I demo/make_demo.py --chamfer demo/AdvancedBlend-chamfer-demo.FCStd
 |---|---|
 | B0 | Benchmark corpus ✔ |
 | B1 | Pre-flight, validation, strategy solver, crash isolation, the panel, toponaming edge refs ✔ |
-| B2 | Surface-built blends: radius laws and G2 ✔; corner patches, even or uneven ✔; curved edges between faces straight across them (rims, roots, outlines) ✔; law corners, curved edges at a corner, face-to-face to come |
+| B2 | Surface-built blends: radius laws and G2 ✔; corner patches, even, uneven or under a law ✔; curved edges between faces straight across them (rims, roots, outlines) ✔; curved edges at a corner, face-to-face to come |
 | B2b | Bridges: diagnosis, suppress/restore, cliff, full round, fit radius ✔; curved faces to come |
 | B3 | *Optional*, upstream only — see `CONTEXT.md` §C++ |
 
