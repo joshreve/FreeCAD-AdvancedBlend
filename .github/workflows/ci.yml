@@ -31,20 +31,22 @@ jobs:
       FREECAD_7Z: https://github.com/FreeCAD/FreeCAD/releases/download/26.3/FreeCAD_26.3-Windows-x86_64.7z
     steps:
       - uses: actions/checkout@v5
+      # Not in ./freecad, the addon's own package: a cache there restores the
+      # package as it was when the cache was saved, over the checkout.
       - uses: actions/cache@v4
         id: freecad
         with:
-          path: freecad
-          key: freecad-26.3-windows-x86_64
+          path: _freecad
+          key: freecad-26.3-windows-x86_64-v2
       - name: Download FreeCAD 26.3
         if: steps.freecad.outputs.cache-hit != 'true'
         run: |
           curl -sSfL -o freecad.7z "$FREECAD_7Z"
-          7z x -y -ofreecad freecad.7z > /dev/null
+          7z x -y -o_freecad freecad.7z > /dev/null
           rm freecad.7z
       - name: FreeCAD version
         run: |
-          bin=$(cygpath -w "$(dirname "$(find "$PWD/freecad" -name FreeCAD.pyd -print -quit)")")
+          bin=$(cygpath -w "$(dirname "$(find "$PWD/_freecad" -name FreeCAD.pyd -print -quit)")")
           echo "FREECAD_BIN=$bin" >> "$GITHUB_ENV"
           # Its own site-packages too: numpy, as FreeCAD itself has it.
           "$bin/python.exe" -m venv --system-site-packages .venv
