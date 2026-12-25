@@ -78,6 +78,18 @@ def _box(length=10.0, width=10.0, height=10.0):
     return build
 
 
+def _d_prism(radius=10.0, height=10.0):
+    """Half a cylinder: at each corner an arc, the flat's edge and the seam
+    down the cylinder meet."""
+    def build():
+        import FreeCAD
+        import Part
+        cylinder = Part.makeCylinder(radius, height)
+        box = Part.makeBox(2 * radius, radius, height, FreeCAD.Vector(-radius, 0, 0))
+        return cylinder.common(box).removeSplitter().Solids[0]
+    return build
+
+
 def _cylinder(radius=5.0, height=20.0):
     def build():
         import Part
@@ -581,6 +593,16 @@ def _law(points, section="circular"):
     return radius
 
 
+def _law_on_arcs(points, other=1.0):
+    """A law on the round edges, ``other`` on the straight ones."""
+    def radius(_index, edge):
+        from freecad.blend.geometry import Law
+        if edge.Curve.TypeId == "Part::GeomCircle":
+            return Law(points)
+        return other
+    return radius
+
+
 def _g2_cycling(*radii):
     """A constant G2 section, its size cycling through ``radii`` edge by edge."""
     def radius(index, _edge):
@@ -801,6 +823,9 @@ CASES = [
     Case("cylinder-rim", _cylinder(), ALL_EDGES, 1.5, "Circular edges, seam handling."),
     Case("cylinder-rim-near-radius", _cylinder(), ALL_EDGES, 4.9,
          "Radius approaching the cylinder radius."),
+    Case("d-prism-all-edges", _d_prism(), ALL_EDGES, 1.0,
+         "Half a cylinder: arcs, a flat and seams down the cylinder meet at "
+         "its corners."),
     Case("cone-point", _cone(5, 0, 10), ALL_EDGES, 1.0, "Base of a pointed cone."),
     Case("cone-frustum", _cone(5, 2, 10), ALL_EDGES, 1.5, "Both rims of a frustum."),
     Case("star-points", lambda: _star(), VERTICAL_EDGES, 1.0,
@@ -881,6 +906,9 @@ CASES = [
          "A curvature-continuous section at the foot of a boss: concave, swept."),
     Case("law-at-a-corner", _box(), CORNER_EDGES, _law([(0, 1), (1, 2)]),
          "Laws on three edges meeting at a corner: needs a corner patch."),
+    Case("law-round-a-d", _d_prism(), ALL_EDGES, _law_on_arcs([(0, 1), (0.5, 2), (1, 1)]),
+         "A law round a half cylinder's arcs, into corners with its flat and "
+         "seams: curved edges at a corner."),
 
     # Requests that do not fit as asked: the bridge plan's overflow classes
     Case("blind-hole-near-edge", lambda: _blind_hole(4.5, 5), TOP_EDGES, 2.0,

@@ -19,8 +19,13 @@ the blends' own end curves, and with the wedges' blend faces as supports, the
 patch strays about 2e-4 at most on a 2 mm corner: its edges get a tolerance
 that covers that gap as BOP measures it, never above :data:`MAX_TOLERANCE`.
 
-Scope: every edge at the vertex blended, straight, between flat faces, all
-convex or all concave (circular or G2), of any sizes, constant or not.
+Scope: every edge at the vertex blended, all convex or all concave
+(circular or G2), of any sizes, constant or not. Straight between flat faces,
+the crossings are worked out on the faces (``_setbacks``). With a curved edge
+at the corner (an arc on a cylinder's rim, and the seam down the cylinder
+beside it, ``surface.along``), they are found on the wedges themselves: where
+neighbouring blends' tangent lines cross on each face (``_general_slants``),
+each wedge trimmed at the plane through its two crossings.
 Radius laws too: each blend's end curve is given to ``MakeFilling`` as its
 support face's own edge. A copy of it (the profile's) has no curve on the
 face, and against a lofted law blend that was an access violation in
@@ -50,8 +55,11 @@ class Corner:
     """A vertex where blended edges meet: ``members`` are ``(spec_index, end)``
     pairs, ``end`` 0 for the edge's first vertex and 1 for its last."""
 
-    def __init__(self, vertex, members, convex, faces=()):
+    def __init__(self, vertex, members, convex, faces=(), general=False):
         self.vertex = vertex
+        # A curved edge or face at the corner: the crossings are found on the
+        # wedges themselves when they are built (``_general_slants``).
+        self.general = general
         self.members = members
         self.convex = convex
         self.faces = list(faces)  # the flat faces meeting there
@@ -61,6 +69,7 @@ class Corner:
         # the vertex; its wedge starts at ``setbacks``, short of the plane.
         self.slants = {}
         self.reach = {}  # (spec_index, end) -> farthest the end goes along the edge
+        self.around = None  # (centre, radius): where a general corner's trims reach
 
 
 def plan(shape, specs, profile):
@@ -95,22 +104,68 @@ def plan(shape, specs, profile):
             if len(meeting) < 3:
                 raise NotPatchable("only two edges meet at the corner")
             faces = shape.ancestorsOfType(vertex, Part.Face)
-            if any(f.Surface.TypeId != "Part::GeomPlane" for f in faces):
-                raise NotPatchable("a face at the corner is not flat")
             kinds = set()
             for j, _ in meeting:
                 edge = specs[j][0]
-                middle = (edge.Vertexes[0].Point + edge.Vertexes[-1].Point) * 0.5
-                normals = [surface._normal(f, middle)
-                           for f in geometry.adjacent_faces(shape, edge)]
-                kinds.add(surface._is_convex(shape, middle, normals))
+                kinds.add(surface._convexity(shape, edge, geometry.adjacent_faces(shape, edge)))
             if len(kinds) != 1:
                 raise NotPatchable("convex and concave edges meet at the corner")
-            corner = Corner(vertex.Point, meeting, kinds.pop(), faces)
-            _setbacks(shape, specs, corner, faces, profile)
+            general = any(not surface.is_flat(shape, specs[j][0]) for j, _ in meeting)
+            corner = Corner(vertex.Point, meeting, kinds.pop(), faces, general)
+            if general:
+                _general(shape, specs, corner, faces)
+            else:
+                _setbacks(shape, specs, corner, faces, profile)
             corners.append(corner)
+    _check_ends(shape, specs, corners)
     _check_lengths(specs, corners)
     return corners
+
+
+#: Where a wedge into a general corner starts, short of the vertex (mm): its
+#: end is then trimmed at a plane through its crossings, well past this. Not
+#: at the vertex itself, where a straight wedge would reach for end walls.
+START = 1e-3
+
+
+def _general(shape, specs, corner, faces):
+    """A corner with a curved edge or face: each face must join two blends;
+    the straight wedges start just short of the vertex, the swept ones run to
+    it (a sweep follows the whole edge)."""
+    from freecad.blend import surface
+
+    for face in faces:
+        joined = [j for j, _ in corner.members
+                  if any(e.isSame(specs[j][0]) for e in face.Edges)]
+        if len(joined) != 2:
+            raise NotPatchable("a face at the corner does not join two blends")
+    for (j, end) in corner.members:
+        edge = specs[j][0]
+        if surface.is_flat(shape, edge) or surface.along(shape, edge):
+            corner.setbacks[(j, end)] = START
+
+
+def _check_ends(shape, specs, corners):
+    """A swept edge running into a general corner must end at corners both
+    ways: its sweep stops square at a free end, and there it would leave a
+    sliver against a wall that is not."""
+    from freecad.blend import surface
+
+    for i, spec in enumerate(specs):
+        edge = spec[0]
+        if surface.is_flat(shape, edge) or surface.along(shape, edge):
+            continue
+        ends = [end for c in corners for (j, end) in c.members if j == i]
+        if not ends:
+            continue
+        for end in {0, 1} - set(ends):
+            vertex = edge.Vertexes[0] if end == 0 else edge.Vertexes[-1]
+            # Running on into another blended edge is no free end: both
+            # sweeps stop square there, where they meet.
+            if not any(k != i and _end_at(other[0], vertex) is not None
+                       and surface.smooth_join(edge, other[0])
+                       for k, other in enumerate(specs)):
+                raise NotPatchable("a curved edge runs into a corner at one end only")
 
 
 def _end_at(edge, vertex):
@@ -274,8 +329,12 @@ def build(shape, specs, wedges, corners):
     size = 4 * shape.BoundBox.DiagonalLength
     solids = [w.solid for w in wedges]
     for corner in corners:
+        if corner.general:
+            _general_slants(shape, specs, solids, corner)
+    for corner in corners:
         for (i, _end), (point, normal) in corner.slants.items():
-            solids[i] = _trimmed(solids[i], point, normal, size)
+            around = corner.around if corner.general else None
+            solids[i] = _trimmed(solids[i], point, normal, size, around)
     convex = [s for s, w in zip(solids, wedges, strict=True) if w.convex]
     concave = [s for s, w in zip(solids, wedges, strict=True) if not w.convex]
     base = shape
@@ -293,7 +352,7 @@ def build(shape, specs, wedges, corners):
             w = wedges[i]
             blend = _blend_face(solids[i], specs[i][0])
             if (i, end) in corner.slants:
-                cap = _cap(solids[i], *corner.slants[(i, end)])
+                cap = _cap(solids[i], *corner.slants[(i, end)], around=corner.around)
                 caps.append(cap)
                 boundary.append((_shared(cap, blend), blend))
                 continue
@@ -327,25 +386,91 @@ def _bend(profile, edge):
     raise RuntimeError("a blend's end has no curve")
 
 
-def _trimmed(solid, point, normal, size):
-    """``solid`` with the side of the plane toward the corner taken off."""
+def _general_slants(shape, specs, solids, corner):
+    """Each blend's end plane at a general corner, through the points where
+    its wedge's tangent lines cross its neighbours' on the two faces it
+    shares with them; the plane holds the edge's tangent there as nearly as
+    it can (square to the edge when both crossings are at one station)."""
+
+    lines = {}  # (member, face key) -> the wedge's tangent line on that face
+    for (i, end) in corner.members:
+        blend = _blend_face(solids[i], specs[i][0])
+        for face in corner.faces:
+            if not any(e.isSame(specs[i][0]) for e in face.Edges):
+                continue
+            on = [e for e in blend.Edges if _lies_on(e, face)]
+            if len(on) != 1:
+                raise RuntimeError("could not find a blend's tangent line on a face at a corner")
+            lines[((i, end), _key(face))] = on[0]
+    found = {m: [] for m in corner.members}
+    for face in corner.faces:
+        pair = [m for m in corner.members if (m, _key(face)) in lines]
+        one, other = (lines[(m, _key(face))] for m in pair)
+        gap, points, _ = one.distToShape(other)
+        if gap > 1e-6:
+            raise RuntimeError("two blends' tangent lines do not cross at a corner")
+        # The nearest crossing: an arc's line can cross a neighbour's again
+        # at the arc's other end (a D's flat, both corners).
+        point = min((p for p, _ in points), key=lambda p: p.distanceToPoint(corner.vertex))
+        for m in pair:
+            found[m].append(point)
+    far = 0.0
+    for (i, end), (a, b) in found.items():
+        edge = specs[i][0]
+        u = 0.5 * (edge.Curve.parameter(a) + edge.Curve.parameter(b))
+        d = edge.tangentAt(u)
+        first, last = edge.FirstParameter, edge.LastParameter
+        if edge.valueAt(last).distanceToPoint(corner.vertex) < \
+                edge.valueAt(first).distanceToPoint(corner.vertex):
+            d = d * -1.0  # away from the vertex, at the parameters' far end
+        chord = b - a
+        chord.normalize()
+        normal = d - chord * d.dot(chord)
+        normal.normalize()
+        corner.slants[(i, end)] = (a, normal)
+        far = max(far, (a - corner.vertex).Length, (b - corner.vertex).Length)
+    # Trimmed within reach of the vertex only: a half-space would also take
+    # off the far end of a wedge on an arc that turns back on itself.
+    corner.around = (corner.vertex, 3 * far)
+
+
+def _lies_on(edge, face):
+    surface = face.Surface
+    for k in (1, 2, 3):
+        p = edge.valueAt(edge.FirstParameter + (edge.LastParameter - edge.FirstParameter) * k / 4)
+        u, v = surface.parameter(p)
+        if (surface.value(u, v) - p).Length > 1e-6:
+            return False
+    return True
+
+
+def _trimmed(solid, point, normal, size, around=None):
+    """``solid`` with the side of the plane toward the corner taken off
+    (within ``around``'s ball, ``(centre, radius)``, if given)."""
     import Part
 
     plane = Part.makePlane(2 * size, 2 * size, point, normal)
     plane.translate(point - plane.CenterOfMass)
-    kept = solid.cut(plane.extrude(normal * -size))
+    tool = plane.extrude(normal * -size)
+    if around is not None:
+        tool = tool.common(Part.makeSphere(around[1], around[0]))
+    kept = solid.cut(tool)
     if len(kept.Solids) != 1:
         raise RuntimeError("a blend's slanted end did not leave one solid")
     return kept.Solids[0]
 
 
-def _cap(solid, point, normal):
-    """The trimmed wedge's face on its slanted plane."""
+def _cap(solid, point, normal, around=None):
+    """The trimmed wedge's face on its slanted plane (near the corner, for a
+    general one: a D's arc ends on the same plane at both of its corners)."""
+    import Part
+
     # On the plane, not through the crossing: a law's loft runs between its
     # stations a little off the strip border the crossing was found on.
     caps = [f for f in solid.Faces if f.Surface.TypeId == "Part::GeomPlane"
             and abs(abs(f.Surface.Axis.dot(normal)) - 1) < 1e-9
-            and abs((f.Surface.Position - point).dot(normal)) < 1e-7]
+            and abs((f.Surface.Position - point).dot(normal)) < 1e-7
+            and (around is None or f.distToShape(Part.Vertex(around[0]))[0] < around[1])]
     if len(caps) != 1:
         raise RuntimeError("could not find a blend's slanted end (%d faces on its plane)"
                            % len(caps))
@@ -414,12 +539,12 @@ def _patch(boundary, section):
 def _covered(face, caps, corners):
     """True for a face the patches replace: a wedge's end showing, or the bit
     of a face between two blends' strips at a corner."""
-    if face.Surface.TypeId != "Part::GeomPlane":
-        return False
-    centre = face.CenterOfMass
-    for cap in caps:
-        if cap.isInside(centre, 1e-7, True) and face.common(cap).Area > 0.99 * face.Area:
-            return True
+    if face.Surface.TypeId == "Part::GeomPlane":
+        centre = face.CenterOfMass
+        for cap in caps:
+            if cap.isInside(centre, 1e-7, True) and \
+                    face.common(cap).Area > 0.99 * face.Area:
+                return True
     for corner in corners:
         others = [v for v in face.Vertexes if v.Point.distanceToPoint(corner.vertex) > 1e-7]
         if len(others) < len(face.Vertexes) and \

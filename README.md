@@ -64,10 +64,12 @@ So the first job here is not exotic geometry. It is honesty.
   carries on.
 - **Beyond stock.** A radius that varies along an edge through any number of
   points, and a curvature-continuous (G2) cross-section, built from surfaces.
-  For now on straight edges between flat faces. Where such blends meet at a
+  On straight edges between flat faces, and curved edges whose faces run
+  straight across them (rims, roots, outlines). Where such blends meet at a
   corner, a patch tangent to all of them closes it, when each is constant
   there, of any sizes, or follows a law into it (a G2 box, every edge at 1, 2
-  and 3; a box whose every edge runs from 1 to 2).
+  and 3; a box whose every edge runs from 1 to 2), curved edges included (a
+  law round a half cylinder's arcs, into its flat and the seams down it).
 - **Edits upstream survive.** A plain fillet is written as a native
   `Part::Fillet`. Anything more is an *AdvancedBlend*, which re-solves on
   recompute and keeps its edges when an upstream change renumbers them, and
@@ -83,7 +85,7 @@ change against a baseline rather than a claim:
 python -I corpus/run.py
 ```
 
-106 cases, including upstream reports' own models, faceted parts (polygon
+108 cases, including upstream reports' own models, faceted parts (polygon
 pads, arches and roofs of flats) and 35 requests that do not fit as asked. Each is run twice, as a
 stock `Part::Fillet` and through this tool, each in its own process, and both
 are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
@@ -95,7 +97,7 @@ are judged by the same independent checks. On FreeCAD 26.3 and 1.1.1:
 | stock crashes in the kernel (#1822; #1808 too on 1.1.1) | 1 (2 on 1.1.1) |
 | ... crashes here | 0 |
 | cases stock builds correctly that this refuses | 0 |
-| radius laws and G2 sections built (stock cannot express them) | 19 of 20 |
+| radius laws and G2 sections built (stock cannot express them) | 20 of 21 |
 | requests that do not fit: built exactly (a bridge, or swept) | 15 of 35 |
 | ... offered a validated alternative instead | 18 of 35 |
 | invalid results returned, or suggested | 0 |
@@ -146,9 +148,10 @@ cannot express. A case that does not fit as asked is judged by labels of its
 own where a chamfer differs from a fillet (`CHAMFER_LABELS` in
 `corpus/cases.py`): a chamfer reaches its full distance onto each face, so
 it may overflow where a fillet fits, and its answer to a cliff is the flat
-across the narrow face, not R3. On 26.3: 72 valid, among them 11 stock
-failures and 4 of stock's invalid chamfers, and 19 of the 20 varying ones
-(the last a law that does not close round a circle, refused). Of the 37 that
+across the narrow face, not R3. On 26.3: 73 valid, among them 11 stock
+failures and 4 of stock's invalid chamfers, and 19 of the 21 varying ones
+(refused: a law that does not close round a circle, and one round a half
+cylinder, whose seams a chamfer cannot follow yet). Of the 37 that
 do not fit as asked, 10 built exactly and 25 offered a right suggestion. No
 false refusals, wrong treatments, invalid results or suggestions, or
 crashes; the run fails if any appears. The same on 1.1.1, but for
@@ -202,7 +205,7 @@ python -I demo/make_demo.py --chamfer demo/AdvancedBlend-chamfer-demo.FCStd
 |---|---|
 | B0 | Benchmark corpus ✔ |
 | B1 | Pre-flight, validation, strategy solver, crash isolation, the panel, toponaming edge refs ✔ |
-| B2 | Surface-built blends: radius laws and G2 ✔; corner patches, even, uneven or under a law ✔; curved edges between faces straight across them (rims, roots, outlines) ✔; curved edges at a corner, face-to-face to come |
+| B2 | Surface-built blends: radius laws and G2 ✔; corner patches, even, uneven or under a law ✔; curved edges between faces straight across them (rims, roots, outlines) ✔; curved edges at a corner ✔; face-to-face to come |
 | B2b | Bridges: diagnosis, suppress/restore, cliff, full round, fit radius ✔; curved faces to come |
 | B3 | *Optional*, upstream only — see `CONTEXT.md` §C++ |
 

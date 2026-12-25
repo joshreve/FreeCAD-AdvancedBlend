@@ -1,19 +1,19 @@
 # Corpus results
 
-Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 81 s.
+Written by `python -I corpus/run.py --write` against FreeCAD 26.3.0, in 84 s.
 Stock is a `Part::Fillet` feature; both columns are judged by
 `corpus/oracle.py` (BRepCheck, one solid, positive volume, BOP check).
 
 | | |
 |---|---|
-| cases | 106 |
+| cases | 108 |
 | stock silently invalid | 14 |
 | stock crashed | 1 |
 | stock failed loudly | 22 |
 | bad stock results caught | 10 |
 | bad stock results rescued | 5 |
 | stock failures rescued | 11 |
-| beyond stock, built | 19 |
+| beyond stock, built | 20 |
 | beyond stock, refused | 1 |
 | false refusals | 0 |
 | overflow cases | 35 |
@@ -73,6 +73,7 @@ pipe-tee-equal                     valid               valid (all_at_once)
 boss-on-drum                       valid               valid (all_at_once)
 cylinder-rim                       valid               valid (all_at_once)
 cylinder-rim-near-radius           valid               valid (all_at_once)
+d-prism-all-edges                  valid               valid (all_at_once)
 cone-point                         valid               valid (all_at_once)
 cone-frustum                       valid               valid (all_at_once)
 star-points                        valid               valid (all_at_once)
@@ -101,6 +102,7 @@ g2-on-a-three-walled-point         n/a                 valid (surface_built)
 law-into-a-three-walled-dent       n/a                 valid (surface_built)
 g2-boss-root                       n/a                 valid (surface_built)
 law-at-a-corner                    n/a                 valid (surface_built)
+law-round-a-d                      n/a                 valid (surface_built)
 blind-hole-near-edge               failed              suggested (R1, R5)
 slot-near-edge                     failed              valid (surface_built)
 boss-near-edge                     failed              valid (surface_built)

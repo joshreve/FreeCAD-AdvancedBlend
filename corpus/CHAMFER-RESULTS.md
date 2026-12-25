@@ -1,6 +1,6 @@
 # Corpus results: chamfers
 
-Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 142 s.
+Written by `python -I corpus/run.py --chamfer --write` against FreeCAD 26.3.0, in 147 s.
 Every case as a stock `Part::Chamfer`, its distance the case's radius,
 beside a stock `Part::Fillet` of the same edges; both judged by
 `corpus/oracle.py`. *checks* is what this tool's pre-flight and
@@ -12,24 +12,24 @@ fit as asked is judged by its chamfer labels (`Case.labels`).
 
 | | |
 |---|---|
-| cases | 106 |
-| stock chamfer valid | 38 |
+| cases | 108 |
+| stock chamfer valid | 39 |
 | stock chamfer silently invalid | 11 |
 | stock chamfer crashed | 0 |
 | stock chamfer failed loudly | 37 |
-| not expressible (a law) | 20 |
+| not expressible (a law) | 21 |
 | fillet valid, chamfer not | 13 |
 | chamfer valid, fillet not | 2 |
 | bad stock chamfers caught (refused or rejected) | 11 |
 | bad stock chamfers accepted | 0 |
 | good stock chamfers refused up front | 0 |
 | good stock chamfers rejected | 0 |
-| made: valid | 72 |
+| made: valid | 73 |
 | made: stock failures rescued | 11 |
 | made: bad stock chamfers rescued | 4 |
 | made: bad stock chamfers caught | 7 |
 | made: beyond stock (varying), built | 19 |
-| made: beyond stock (varying), refused | 1 |
+| made: beyond stock (varying), refused | 2 |
 | made: false refusals | 0 |
 | made: overflow cases | 37 |
 | made: overflow rescued | 10 |
@@ -88,6 +88,7 @@ pipe-tee-equal                     valid               failed              no re
 boss-on-drum                       valid               valid               accepted    valid (all_at_once)
 cylinder-rim                       valid               valid               accepted    valid (all_at_once)
 cylinder-rim-near-radius           valid               valid               accepted    valid (all_at_once)
+d-prism-all-edges                  valid               valid               accepted    valid (all_at_once)
 cone-point                         valid               valid               accepted    valid (all_at_once)
 cone-frustum                       valid               valid               accepted    valid (all_at_once)
 star-points                        valid               valid               accepted    valid (all_at_once)
@@ -116,6 +117,7 @@ g2-on-a-three-walled-point         n/a                 n/a                 n/a  
 law-into-a-three-walled-dent       n/a                 n/a                 n/a         valid (surface_built)
 g2-boss-root                       n/a                 n/a                 n/a         valid (all_at_once)
 law-at-a-corner                    n/a                 n/a                 n/a         valid (surface_built)
+law-round-a-d                      n/a                 n/a                 n/a         refused after 1 try
 blind-hole-near-edge               failed              failed              no result   valid (bridge_r1)
 slot-near-edge                     failed              failed              no result   valid (surface_built)
 boss-near-edge                     failed              failed              no result   valid (surface_built)

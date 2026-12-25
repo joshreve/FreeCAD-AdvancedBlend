@@ -46,10 +46,13 @@ and trimmed at its end walls, so the blend ends where the wall is
 trimmed at its own surface. A straight edge whose walls lean or curve goes
 the same way, where a cut ending square to the edge left a sliver.
 
-Where blended edges meet, every edge at that corner must be blended,
-straight between flat faces, all convex or all concave: ``corner`` patches
-it. Anything else is "not applicable", and the solver moves on. The result
-goes through the same validator as every other strategy.
+Where blended edges meet, every edge at that corner must be blended, all
+convex or all concave: ``corner`` patches it, curved edges included. A
+straight edge with a cylinder running along it (a D's seam, a round notch's)
+has the rolling ball's exact section (``rolled``), the ball touching the
+circle: the same at every station, so constant and round only. Anything
+else is "not applicable", and the solver moves on. The result goes through
+the same validator as every other strategy.
 """
 import math
 
@@ -92,6 +95,28 @@ def is_flat(shape, edge):
             and all(f.Surface.TypeId == "Part::GeomPlane" for f in faces))
 
 
+def along(shape, edge):
+    """A straight edge with a cylinder running along it on one side or both
+    (its axis the edge's way), planes otherwise: every cross-section is the
+    same, so a constant round blend there is exact (``rolled``)."""
+    if edge.Curve.TypeId != "Part::GeomLine":
+        return False
+    faces = geometry.adjacent_faces(shape, edge)
+    if len(faces) != 2:
+        return False
+    d = edge.Curve.Direction
+    kinds = []
+    for f in faces:
+        s = f.Surface
+        if s.TypeId == "Part::GeomPlane":
+            kinds.append("plane")
+        elif s.TypeId == "Part::GeomCylinder" and abs(abs(s.Axis.dot(d)) - 1) < 1e-9:
+            kinds.append("cylinder")
+        else:
+            return False
+    return "cylinder" in kinds
+
+
 def applicable(shape, specs, curved=True):
     """Why ``specs`` cannot be surface-built, or ``None`` if they can.
 
@@ -115,9 +140,6 @@ def applicable(shape, specs, curved=True):
     if meeting and any(geometry.is_chamfer(s) for s in specs):
         return _chamfer_corners(shape, meeting)
     if meeting:
-        if any(not is_flat(shape, s[0]) for pair in meeting for s in pair):
-            return ("blended edges meet where a corner patch cannot go: "
-                    "a curved edge runs into the corner")
         from freecad.blend import corner
 
         try:
@@ -325,6 +347,13 @@ def _edge_scope(shape, spec, curved):
     if not curved:
         return ("is not straight" if edge.Curve.TypeId != "Part::GeomLine"
                 else "is not between two flat faces")
+    if along(shape, edge):
+        law = _law(spec)
+        if not _constant(law) or law.section != geometry.CIRCULAR or \
+                geometry.is_chamfer(spec):
+            return ("runs along a face that curves across it, where only a constant "
+                    "round blend is built")
+        return None
     if edge.Curve.TypeId == "Part::GeomLine":
         return "is straight, but not between two flat faces"
     if _plane_of(edge) is None:
@@ -596,7 +625,7 @@ def profile_for(shape, spec):
     """The cross-section maker for ``spec`` on ``shape``: the rolling ball's
     (or G2), or a chamfer's triangle with its distances on their faces."""
     if not geometry.is_chamfer(spec):
-        return _profile
+        return default_profile(shape, spec[0])
     chamfer = spec[1]
     shares = (1.0, chamfer.ratio)
     if geometry.first_index(shape, spec[0], chamfer) == 1:
@@ -698,7 +727,7 @@ def blend_edge(shape, edge, law, profile=None):
     into) is cut, square. An edge running on into another without a corner takes the run
     with it, as OCCT's fillet does (``runs_on``, from the solver).
     """
-    flat = is_flat(shape, edge)
+    flat = is_flat(shape, edge) or along(shape, edge)
     if not flat and edge.isClosed():
         built = wedge(shape, edge, law, profile)
         name_from_edge(built.solid, shape, edge)
@@ -709,7 +738,8 @@ def blend_edge(shape, edge, law, profile=None):
     # notch (concave), so it goes past the walls and is trimmed.
     if ends is not None and (not flat or not all(end.square for end in ends)):
         try:
-            return _resurface_open(shape, edge, law, profile or _profile, ends)
+            return _resurface_open(shape, edge, law, profile or default_profile(shape, edge),
+                                   ends)
         except Unreachable:
             pass  # cut, square, as an end with no wall to reach is
     built = wedge(shape, edge, law, profile)
@@ -1256,9 +1286,9 @@ class Wedge:
 def wedge(shape, edge, law, profile=None, span=(0.0, 1.0)):
     """The corner wedge over ``span`` of ``edge`` (fractions from its first
     vertex): the whole edge, or less of it where a corner patch takes over."""
-    profile = profile or _profile
+    profile = profile or default_profile(shape, edge)
     faces = geometry.adjacent_faces(shape, edge)
-    if not is_flat(shape, edge):
+    if not is_flat(shape, edge) and not along(shape, edge):
         return _swept(shape, edge, faces, law, profile, span)
     reaching = _reaching_ends(shape, edge, span)
     if reaching is not None:
@@ -1476,6 +1506,119 @@ def _is_convex(shape, point, normals):
     """
     probe = point - normals[0] * 1e-3 + normals[1] * 1e-3
     return not shape.isInside(probe, 1e-7, True)
+
+
+def default_profile(shape, edge):
+    """The rolling ball's cross-section for ``edge``: exact on a cylinder
+    running along it (``rolled``), straight-sided otherwise."""
+    if along(shape, edge):
+        return rolled(geometry.adjacent_faces(shape, edge))
+    return _profile
+
+
+def rolled(faces):
+    """The rolling ball's section between ``faces``, a cylinder's side an arc
+    on its circle, the ball touching the circle: the same at every station of
+    a straight edge with the cylinder's axis its way (``along``)."""
+    import Part
+
+    def traces(point, normals):
+        d = normals[0].cross(normals[1])
+        d.normalize()
+        found = []
+        for face, n in zip(faces, normals, strict=True):
+            s = face.Surface
+            if s.TypeId == "Part::GeomCylinder" and abs(abs(s.Axis.dot(d)) - 1) < 1e-9:
+                centre = s.Center + d * (point - s.Center).dot(d)
+                found.append(("circle", centre, s.Radius, n))
+            else:
+                found.append(("line", point, d.cross(n), n))
+        return found
+
+    def profile(point, normals, radius, convex, section):
+        if section != geometry.CIRCULAR:
+            raise RuntimeError("only a round blend is built where a face curves across "
+                               "the edge")
+        sign = 1.0 if convex else -1.0
+        guess = _profile(point, normals, radius, convex, section)
+        estimate = _centre_of(guess, radius)
+        offsets = []
+        for kind, a, b, n in traces(point, normals):
+            if kind == "line":
+                offsets.append(("line", point - n * (sign * radius), b))
+            else:
+                out = (point - a).normalize().dot(n)  # +1: normal away from the axis
+                offsets.append(("circle", a, b - sign * out * radius))
+        centre = min(_meet(offsets[0], offsets[1], normals), key=lambda c: (c - estimate).Length)
+        touches, sides = [], []
+        for kind, a, b, n in traces(point, normals):
+            if kind == "line":
+                t = centre + n * (sign * radius)
+                touches.append(t)
+                sides.append((t, None))
+            else:
+                t = a + (centre - a).normalize() * b
+                touches.append(t)
+                sides.append((t, (a, b)))
+        edges = []
+        for (t, circle), first in zip(sides, (True, False), strict=True):
+            if circle is None:
+                edges.append(Part.LineSegment(t, point).toShape() if first
+                             else Part.LineSegment(point, t).toShape())
+            else:
+                a, r = circle
+                middle = a + ((t - a).normalize() + (point - a).normalize()).normalize() * r
+                arc = Part.Arc(t, middle, point) if first else Part.Arc(point, middle, t)
+                edges.append(arc.toShape())
+        t1, t2 = touches
+        middle = centre + (point - centre).normalize() * radius
+        edges.append(Part.Arc(t2, middle, t1).toShape())
+        return Part.Wire(edges)
+
+    return profile
+
+
+def _centre_of(wire, radius):
+    """The straight-sided section's ball centre: its bend's arc centre."""
+    return wire.Edges[2].Curve.Center
+
+
+def _meet(one, other, normals):
+    """Where two offset traces (lines or circles in the section's plane) meet."""
+    d = normals[0].cross(normals[1])
+    d.normalize()
+    if one[0] == "circle" and other[0] == "line":
+        one, other = other, one
+    if one[0] == "line" and other[0] == "line":
+        p, u = one[1], one[2]
+        q, w = other[1], other[2]
+        # p + u s = q + w t, in the plane: solve with the cross products.
+        n = u.cross(w)
+        s = (q - p).cross(w).dot(n) / n.dot(n)
+        return [p + u * s]
+    if one[0] == "line":
+        p, u = one[1], one[2]
+        c, r = other[1], other[2]
+        u = u.normalize()
+        f = p - c
+        b = f.dot(u)
+        disc = b * b - (f.dot(f) - r * r)
+        if disc < 0:
+            raise RuntimeError("the rolling ball does not fit between the faces")
+        root = math.sqrt(disc)
+        return [p + u * (-b + root), p + u * (-b - root)]
+    c1, r1 = one[1], one[2]
+    c2, r2 = other[1], other[2]
+    gap = c2 - c1
+    dist = gap.Length
+    if dist < 1e-12 or dist > r1 + r2 or dist < abs(r1 - r2):
+        raise RuntimeError("the rolling ball does not fit between the faces")
+    a = (r1 * r1 - r2 * r2 + dist * dist) / (2 * dist)
+    h = math.sqrt(max(r1 * r1 - a * a, 0.0))
+    axis = gap * (1 / dist)
+    base = c1 + axis * a
+    across = d.cross(axis)
+    return [base + across * h, base - across * h]
 
 
 def _profile(point, normals, radius, convex, section):

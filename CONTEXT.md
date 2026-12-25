@@ -702,8 +702,8 @@ its length is not). Measured, 26.3:
   integral 18.5941, OCCT's 18.608).
 - Names: both halves' blend faces are mapped as generated from the edge.
 
-Not swept: curved edges meeting other blended edges (no corner patch; tangent
-chains included), and bridges (`applicable(..., curved=False)`): their
+Not swept: curved edges meeting other blended edges in tangent chains, and
+bridges (`applicable(..., curved=False)`): their
 profiles take one face normal for the whole edge.
 
 ## Corner patches (2026-12-17; first tried 2026-12-16)
@@ -711,7 +711,7 @@ profiles take one face normal for the whole edge.
 Shipped in `corner.py` for corners where every edge is blended, straight,
 between flat faces, all convex or all concave (circular or G2): of one
 constant size, of any sizes since 2026-12-22, or under a law since
-2026-12-23 (below). Each wedge stops short of the corner (`surface.wedge(...,
+2026-12-23; with curved edges since 2026-12-24 (below). Each wedge stops short of the corner (`surface.wedge(...,
 span)`) where the blends' strips cross on each face, so the blends' end arcs
 meet end to end. `MakeFilling` covers the hole, G1 to each **wedge's** blend
 face (`setResolParam(3, 30, 3)`, `setConstrParam(1e-6, 1e-6, 0.001, 0.01)`;
@@ -786,6 +786,32 @@ Measured and left out:
   edge of a box at the bulge (6 s) and at a ramp 1-2 (945.14, between r 2's
   907.40 and r 1's 975.55). Corpus: `law-at-a-corner` built (26.3 and 1.1),
   19 of the 20 beyond stock.
+- **Curved edges at a corner (done 2026-12-24).** A curved edge lies on a
+  curved face, whose other edge at the vertex is then a seam the face curves
+  across (a D's arc, its flat and the seam down the cylinder), so this took
+  two things. (a) A straight edge with a cylinder along it, axis its way
+  (`surface.along`), gets the rolling ball's exact section (`rolled`): the
+  ball touching the cylinder's circle, the side on it an arc; the same at
+  every station, lofted and cut as a flat edge is. Constant and round only (a
+  loft of arcs of different lengths leaves the cylinder); laws, G2 and
+  chamfers there are refused. A lone seam on a D or a round notch: OCCT's
+  volume to 1e-12, r 1 and 2. (b) The crossings are found on the wedges
+  themselves (`_general_slants`): each wedge's tangent line on each face at
+  the corner (its blend face's edge lying on it), where it crosses its
+  neighbour's, the nearest crossing to the vertex (a D's arc crosses the
+  flat's line again at its other end); each wedge trimmed at the plane
+  through its two crossings, square when they are at one station, within a
+  ball round the vertex (a half-space would take the far end of an arc
+  that turns back too); the cap found near its own corner (a D's arc ends
+  on one plane at both). Straight wedges start `START` = 1e-3 short of the
+  vertex, swept ones run to it; a swept edge must end at corners both ways,
+  or run on smoothly. Patched as slanted ends are. Measured (26.3), all BOP
+  clean, tolerance at most 1.5e-4: every edge of a D at r 1 (1544.645 to
+  OCCT's 1544.672) and 2 (1466.105, 1466.415); a major segment, its arcs
+  240 degrees and split by the cylinder's seam (within 0.002 mm^3); a round
+  notch's corners (0.011) and a D pocket's floor, all concave (0.013); a D
+  uneven (arc 2, flat 1, seams 1.5), a bulge and a ramp on its arcs, G2 round
+  its top and bottom. Corpus: `d-prism-all-edges`, `law-round-a-d` built.
 - The 2026-12-16 attempt cut a sphere round the vertex: the hole's edges are
   then intersection curves, and BOP rejects them (InvalidCurveOnSurface)
   whatever tolerance sewing gives them. Bounded by the blends' own end
@@ -863,9 +889,9 @@ offer (`rib-root-meets-plate-edge`, `shell-outward-all-edges`) are OCCT failures
 
 ## Next
 
-B2, remaining: uneven and law corner patches (above), curved edges meeting
-at a vertex (tangent chains first), circular laws on B-spline edges, faces
-that curve across the edge, and face-to-face blends. Bridges, remaining: R2 and R3
+B2, remaining: curved edges in tangent chains, faces that curve across the
+edge (beyond a cylinder along a straight one: spheres, tori, laws there),
+and face-to-face blends. Bridges, remaining: R2 and R3
 on curved faces (`Surface::Extend`), R3 where cliff edges meet at a corner
 (`pocket-floor-oversized`), diagnosis of circular edges (`boss-root-oversized`).
 See `workspaces/freecad-blend-ISSUES.md`. B3 stays unstarted: the corpus
