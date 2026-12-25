@@ -30,9 +30,9 @@ So the first job here is not exotic geometry. It is honesty.
   chamfer rounded). A radius, a law along the blend, or G2. Between two flat
   faces, faces about one axis (a chamfered boss or hole rim, a boss's root)
   or planes and cylinders running one way (a D's chamfered seam), it is
-  exactly the round the faces' own corner would have had; a law round an
-  axis starts at the face's seam, and running one way the blend is round
-  only; stock
+  exactly the round the faces' own corner would have had (G2 meets a
+  cylinder with its curvature); a law round an axis starts at the face's
+  seam; stock
   `Part::Fillet` cannot be asked for it at all. It refuses with the reason
   when the ball misses a face, the faces are parallel or already share an
   edge, and keeps the two faces through upstream renumbering as edges are.

@@ -365,7 +365,6 @@ def test_between_two_cylinders_running_one_way():
 
 @pytest.mark.parametrize("case, words", [
     ("law about an axis", "ends at a different size"),
-    ("g2 one way", "round only, not G2"),
     ("frustum at r 1", "runs off one of the faces"),
     ("tilted", "neither share an axis nor run the same way"),
     ("the rim itself", "share an edge"),
@@ -375,14 +374,11 @@ def test_curved_refusals_say_why(case, words):
     import Part
 
     from freecad.blend import face_blend
-    from freecad.blend.geometry import G2, Law
+    from freecad.blend.geometry import Law
 
     if case == "law about an axis":
         _, _, part, faces = _revolved_case("boss rim")
         size = Law([(0, 1), (1, 2)])
-    elif case == "g2 one way":
-        _, _, part, faces = _extruded_case("d seam")
-        size = Law([(0, 2)], G2)
     elif case == "frustum at r 1":
         _, _, part, faces = _revolved_case("frustum rim")
         size = 1.0
@@ -506,3 +502,65 @@ def test_a_steep_law_one_way_comes_out_sound_fuzzy():
         assert result is not None, message
         changes.append(result.Volume - part.Volume)
     assert changes[0] == pytest.approx(-changes[1], abs=1e-3)
+
+
+# -- G2 running one way --------------------------------------------------------
+
+def _lens():
+    import FreeCAD
+    import Part
+
+    V = FreeCAD.Vector
+    lens = Part.makeCylinder(10, 10).common(
+        Part.makeCylinder(10, 10, V(12, 0, 0))).removeSplitter().Solids[0]
+    flattened = lens.cut(Part.makeBox(4, 4, 12, V(4, -11, -1))).removeSplitter().Solids[0]
+    return flattened, [f for f in flattened.Faces if f.Surface.TypeId == "Part::GeomCylinder"]
+
+
+@pytest.mark.parametrize("case", ["d seam", "pocket seam", "lens"])
+def test_g2_running_one_way_meets_each_face_with_its_curvature(case):
+    import Part
+
+    from freecad.blend import face_blend
+    from freecad.blend.geometry import G2, Law
+
+    part, faces = _lens() if case == "lens" else _extruded_case(case)[2:]
+    law = Law([(0, 2.0)], G2)
+    pair = face_blend.plan(part, faces, law)
+    bend = pair.maker(pair.start, list(pair.normals), 2.0, pair.convex, G2).Edges[2]
+    curve = bend.Curve
+    for u, end in ((curve.FirstParameter, bend.Vertexes[0].Point),
+                   (curve.LastParameter, bend.Vertexes[-1].Point)):
+        face = min(faces, key=lambda f: f.Surface.toShape().distToShape(Part.Vertex(end))[0])
+        assert face.Surface.toShape().distToShape(Part.Vertex(end))[0] < 1e-9
+        wanted = 1 / face.Surface.Radius if face.Surface.TypeId == "Part::GeomCylinder" else 0
+        assert curve.curvature(u) == pytest.approx(wanted, abs=1e-9)
+    assert _clean(face_blend.blend(part, faces, law))
+
+
+@pytest.mark.parametrize("points", [[(0, 2.0)], [(0, 1.5), (1, 2.0)],
+                                    [(0, 2.0), (0.5, 1.5), (1, 2.0)]])
+def test_g2_running_one_way_the_pocket_is_the_ds_mould(points):
+    from freecad.blend import face_blend
+    from freecad.blend.geometry import G2, Law
+
+    changes = []
+    for case in ("d seam", "pocket seam"):
+        _, _, part, faces = _extruded_case(case)
+        result, message = face_blend.solve(part, faces, Law(points, G2))
+        assert result is not None, message
+        changes.append(result.Volume - part.Volume)
+    assert changes[0] < 0
+    assert changes[0] == pytest.approx(-changes[1], abs=1e-3)
+
+
+def test_a_cut_that_takes_nothing_off_is_not_taken():
+    from freecad.blend import face_blend
+    from freecad.blend.geometry import G2, Law
+
+    # Plain, this cut took nothing off and the sound result was the sharp D:
+    # the chamfer filled in, nothing rounded.
+    _, _, part, faces = _extruded_case("d seam")
+    result, message = face_blend.solve(part, faces, Law([(0, 1.5), (0.5, 2.0), (1, 1.8)], G2))
+    assert result is not None, message
+    assert result.Volume < part.Volume - 1

@@ -1536,11 +1536,8 @@ def rolled(faces):
         return found
 
     def profile(point, normals, radius, convex, section):
-        if section != geometry.CIRCULAR:
-            raise RuntimeError("only a round blend is built where a face curves across "
-                               "the edge")
         sign = 1.0 if convex else -1.0
-        guess = _profile(point, normals, radius, convex, section)
+        guess = _profile(point, normals, radius, convex, geometry.CIRCULAR)
         estimate = _centre_of(guess, radius)
         offsets = []
         for kind, a, b, n in traces(point, normals):
@@ -1570,12 +1567,65 @@ def rolled(faces):
                 middle = a + ((t - a).normalize() + (point - a).normalize()).normalize() * r
                 arc = Part.Arc(t, middle, point) if first else Part.Arc(point, middle, t)
                 edges.append(arc.toShape())
+        if section == geometry.G2:
+            return _rolled_g2(point, sides, normals)
         t1, t2 = touches
         middle = centre + (point - centre).normalize() * radius
         edges.append(Part.Arc(t2, middle, t1).toShape())
         return Part.Wire(edges)
 
     return profile
+
+
+def _rolled_g2(point, sides, normals):
+    """The G2 section where a side lies on a circle: as ``_profile``'s, its
+    tangent points set back ``G2_SETBACK`` times as far from the corner (along
+    the circle there), but where it meets a circle its curvature is the
+    circle's. A quintic's curvature at its end is 4/5 h / a^2, ``a`` its first
+    pole step along the tangent and ``h`` its third pole's offset from the
+    tangent line, so that pole is set ``5/4 a^2 / r`` towards the centre."""
+    import Part
+
+    d = normals[0].cross(normals[1])
+    d.normalize()
+    ends = []  # (tangent point, side edge, three poles from the tangent point)
+    for (t, circle), first in zip(sides, (True, False), strict=True):
+        if circle is None:
+            t = point + (t - point) * G2_SETBACK
+            run = point - t
+            length = run.Length
+            towards = run * (1 / length)
+            bend = None
+            side = (Part.LineSegment(t, point) if first else Part.LineSegment(point, t))
+        else:
+            a, r = circle
+            u = (t - a).normalize()
+            v = d.cross(u)
+            if v.dot(point - t) > 0:  # turn away from the corner
+                v = v * -1
+            angle = (point - a).getAngle(t - a) * G2_SETBACK
+            back = (point - a).normalize()
+            w = d.cross(back)
+            if w.dot(v) < 0:
+                w = w * -1
+            t = a + (back * math.cos(angle) + w * math.sin(angle)) * r
+            towards = d.cross(t - a).normalize()
+            if towards.dot(point - t) < 0:
+                towards = towards * -1
+            length = (point - t).Length
+            bend = (a - t).normalize() * (1.0 / r)
+            middle = a + ((t - a).normalize() + back).normalize() * r
+            side = Part.Arc(t, middle, point) if first else Part.Arc(point, middle, t)
+        step = length * G2_PULL / 2
+        offset = (5.0 / 4.0) * step * step
+        third = t + towards * (2 * step)
+        if bend is not None:
+            third = third + bend * offset
+        ends.append((t, side.toShape(), [t, t + towards * step, third]))
+    (t1, side1, poles1), (t2, side2, poles2) = ends
+    curve = Part.BezierCurve()
+    curve.setPoles(poles2 + poles1[::-1])
+    return Part.Wire([side1, side2, curve.toShape()])
 
 
 def _centre_of(wire, radius):

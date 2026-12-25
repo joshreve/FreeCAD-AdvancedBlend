@@ -18,8 +18,9 @@ that is exact:
 - **Extruded**: planes and cylinders all running one way (a chamfered seam
   on a D, a pad's outline). Every cross-section is the rolling ball between
   a line and a circle, or two circles (``surface.rolled``), its sides arcs
-  on the cylinders; round only, constant or a law along the blend (swept
-  along the apex line, the Booleans fuzzy if plain ones are not sound).
+  on the cylinders; round or G2 (``surface._rolled_g2``: meeting each face
+  with its own curvature), constant or a law along the blend (swept along
+  the apex line, the Booleans fuzzy if plain ones are not sound).
 - **Revolved**: a plane square to an axis and cylinders or cones on it (a
   chamfered boss's or hole's rim, a boss's root). In a half-plane through
   the axis both faces are straight, so the flat section, turned all the way
@@ -297,13 +298,9 @@ def _extruded(shape, faces, size, d, shared=()):
     """Planes and cylinders running one way: the apex is where their traces
     meet in a cross-section, and not on an edge they share (a D's flat and
     its cylinder meet at both seams): the meeting nearest both faces."""
-    from freecad.blend import surface
-
-    law = _law(size)
-    if law.section != geometry.CIRCULAR:
-        raise NotBuildable("a blend between curved faces running one way is built "
-                           "round only, not G2")
     import Part
+
+    from freecad.blend import surface
 
     meets = _meet(_traces(faces, faces[0].CenterOfMass, d), d)
     if not meets:
@@ -473,9 +470,20 @@ def build(shape, pair, fuzzy=0.0):
     # taken off it or put in. A plain cut alone would miss where the ball's
     # arc lies outside the part (a 1 mm chamfer under an r 1 round).
     if pair.convex:
-        made = shape.fuse([corner], fuzzy).cut([wedge], fuzzy)
+        whole = shape.fuse([corner], fuzzy)
+        made = whole.cut([wedge], fuzzy)
+        change = whole.Volume - made.Volume
     else:
-        made = shape.cut([corner], fuzzy).fuse([wedge], fuzzy)
+        whole = shape.cut([corner], fuzzy)
+        made = whole.fuse([wedge], fuzzy)
+        change = made.Volume - whole.Volume
+    # The wedge lies inside the corner made whole (or emptied), so it takes
+    # off (puts on) all of its volume. A Boolean that went wrong can take off
+    # nothing and still be sound: the chamfer just filled in (measured, 26.3:
+    # a G2 law on a D seam came back the sharp D).
+    if abs(change - wedge.Volume) > 1e-3 * wedge.Volume + 1e-6:
+        raise RuntimeError("the wedge's Boolean took %.4g mm^3 of its %.4g"
+                           % (change, wedge.Volume))
     result = made.removeSplitter()
     if len(result.Solids) == 1:
         solid = result.Solids[0]

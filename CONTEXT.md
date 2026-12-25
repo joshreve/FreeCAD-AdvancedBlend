@@ -902,6 +902,19 @@ ball inside: removing), concave when each lies in front (filling).
   the pocket and a law whose tangent point lands exactly on the chamfer's
   edge are refused as not sound. Linear and bulging laws match the swept
   wedge cut from the sharp D to 1e-7; the pocket gains what the D loses.
+- **G2 running one way (2026-12-25, last)**: `surface._rolled_g2`, the
+  flat G2 quintic with its tangent points set back `G2_SETBACK` times as far
+  along each trace (along the circle on a cylinder), its third pole moved
+  5/4 a^2 / r towards the circle's centre so its curvature where it meets
+  the cylinder is the cylinder's (a quintic's end curvature is 4/5 h / a^2):
+  1/R on the cylinders and 0 on the flat to 1e-9, on a D's seam, a
+  pocket's and two cylinders; it takes off 1.45 times what the round does,
+  as on flat faces. Constant and under laws; a bulging G2 law on the pocket
+  is refused. **A Boolean that takes nothing off**: a G2 law on the D came
+  back the sharp D, sound to the validator (the chamfer filled in, nothing
+  rounded), so `build` now checks the wedge took off (put on) all of its
+  volume, to 1e-3 of it, and raises if not, so the next fuzzy value is
+  tried. The edge path still builds only round along a seam (`_edge_scope`).
 - Not done: other surfaces (spheres, tori,
   B-splines) and curved pairs that neither share an axis nor run one way
   (the ball's centre on the intersection of offset surfaces), more than two
@@ -982,8 +995,7 @@ offer (`rib-root-meets-plate-edge`, `shell-outward-all-edges`) are OCCT failures
 
 B2, remaining: curved edges in tangent chains, faces that curve across the
 edge (beyond a cylinder along a straight one: spheres, tori, laws there),
-and face-to-face blends on general curved faces, face sets, or G2 running
-one way. Bridges, remaining: R2 and R3
+and face-to-face blends on general curved faces or face sets. Bridges, remaining: R2 and R3
 on curved faces (`Surface::Extend`), R3 where cliff edges meet at a corner
 (`pocket-floor-oversized`), diagnosis of circular edges (`boss-root-oversized`).
 See `workspaces/freecad-blend-ISSUES.md`. B3 stays unstarted: the corpus
