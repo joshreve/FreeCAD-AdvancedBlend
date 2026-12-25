@@ -855,9 +855,32 @@ ball inside: removing), concave when each lies in front (filling).
   `Kind`'s enumeration grows on restore for files saved before it had three.
   Re-solves on every recompute (a box made longer under the chamfer: still
   exact). A lost face says so; there is no fingerprint for faces yet.
-- Not done: curved faces (the ball's centre on the intersection of offset
-  surfaces), more than two faces (face sets), a full round of three faces,
-  and a corpus column (the corpus is edge requests).
+- **Curved faces (2026-12-25, later)**: the same construction about the
+  corner the two surfaces would make (the *apex*), in two more families
+  where it is exact. *Revolved*: a plane square to an axis and cylinders or
+  cones on it (a boss's or a hole's rim, a boss's root, a frustum's rim): in
+  a half-plane through the axis both traces are straight, so the flat
+  section at their crossing, turned 360 degrees, is the blend, round or G2,
+  constant; the tangent circles checked on their faces at 12 angles. OCCT's
+  round on the sharp rim to 1e-12 (boss rim, hole rim, boss root at r 1 and
+  2; frustum rim at r 2; at r 1 the ball touches the cone inside the chamfer
+  and is refused, rightly). *Extruded*: planes and cylinders running one way
+  (a D's seam, a D pocket's seam, two cylinders): the traces in a
+  cross-section are lines and circles, the apex where they meet, the
+  section `surface.rolled`'s exact one, constant and round; OCCT's round on
+  the sharp seam to 1e-11, two cylinders to 4e-7 (OCCT's own chamfer fails
+  on that lens). Convex when the apex lies in the air. **Shared edges**: a
+  D's flat and its cylinder share the other seam, so faces sharing an edge
+  are refused only when the corner to round is that edge (planes: any
+  shared edge; curved: an apex on a shared edge's curve), and the apex is
+  the surfaces' meeting nearest both faces. The corner wire keeps the
+  apex-first triangle where the sides are straight (begun at a side's end,
+  a lofted law's corner left the wedge between stations, BOP failed).
+- Not done: laws on curved faces, other surfaces (spheres, tori,
+  B-splines) and curved pairs that neither share an axis nor run one way
+  (the ball's centre on the intersection of offset surfaces), more than two
+  faces (face sets), a full round of three faces, and a corpus column (the
+  corpus is edge requests).
 
 ## Bridges (2026-12-16/17; plan in workspaces/freecad-blend-BRIDGE-PLAN.md)
 
@@ -933,7 +956,7 @@ offer (`rib-root-meets-plate-edge`, `shell-outward-all-edges`) are OCCT failures
 
 B2, remaining: curved edges in tangent chains, faces that curve across the
 edge (beyond a cylinder along a straight one: spheres, tori, laws there),
-and face-to-face blends on curved faces or face sets. Bridges, remaining: R2 and R3
+and face-to-face blends on general curved faces or face sets. Bridges, remaining: R2 and R3
 on curved faces (`Surface::Extend`), R3 where cliff edges meet at a corner
 (`pocket-floor-oversized`), diagnosis of circular edges (`boss-root-oversized`).
 See `workspaces/freecad-blend-ISSUES.md`. B3 stays unstarted: the corpus

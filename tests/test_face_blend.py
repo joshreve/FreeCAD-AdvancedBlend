@@ -125,9 +125,10 @@ def test_a_law_or_g2_is_the_edge_blend_on_the_sharp_edge(size):
     ("adjacent", "share an edge"),
     ("parallel", "parallel"),
     ("too small", "does not reach"),
-    ("curved", "only flat faces"),
+    ("curved", "only flat, cylindrical and conical"),
 ])
 def test_what_is_refused_says_why(case, words):
+    import FreeCAD
     import Part
 
     from freecad.blend import face_blend
@@ -141,8 +142,8 @@ def test_what_is_refused_says_why(case, words):
     elif case == "parallel":
         faces, size = [top, _facing(part, 0, 0, -1)[0]], 1.0
     elif case == "curved":
-        part = Part.makeCylinder(5, 10)
-        faces, size = [part.Faces[0], part.Faces[1]], 1.0
+        part = Part.makeSphere(5).cut(Part.makeBox(10, 10, 10, FreeCAD.Vector(-5, -5, 3)))
+        faces, size = list(part.Faces), 1.0
     with pytest.raises(face_blend.NotBuildable, match=words):
         face_blend.plan(part, faces, size)
     result, message = face_blend.solve(part, faces, size)
@@ -230,3 +231,172 @@ def test_the_face_model_checks_without_qt(doc):
     model.law_text = "0:2, oops"
     ok, text = model.check()
     assert not ok and "does not read" in text
+
+
+# -- curved faces ------------------------------------------------------------
+
+def _circles(shape, z):
+    return [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomCircle"
+            and abs(e.BoundBox.ZMin - z) < 1e-6 and abs(e.BoundBox.ZMax - z) < 1e-6]
+
+
+def _of(shape, kind, test=lambda f: True):
+    return [f for f in shape.Faces if f.Surface.TypeId == "Part::Geom" + kind and test(f)]
+
+
+def _flat_at(z):
+    return lambda f: abs(f.BoundBox.ZMin - z) < 1e-6 and abs(f.BoundBox.ZMax - z) < 1e-6
+
+
+def _revolved_case(case):
+    """``(sharp part, its edge, the part chamfered there, the two faces)``."""
+    import FreeCAD
+    import Part
+
+    V = FreeCAD.Vector
+    if case == "boss rim":
+        sharp = Part.makeCylinder(5, 10)
+        edges = _circles(sharp, 10)
+        part = sharp.makeChamfer(1.0, edges)
+        faces = [_of(part, "Plane", _flat_at(10))[0], _of(part, "Cylinder")[0]]
+    elif case == "hole rim":
+        sharp = Part.makeBox(30, 30, 10).cut(Part.makeCylinder(5, 10, V(15, 15, 0)))
+        edges = _circles(sharp, 10)
+        part = sharp.makeChamfer(1.0, edges)
+        faces = [_of(part, "Plane", _flat_at(10))[0], _of(part, "Cylinder")[0]]
+    elif case == "boss root":
+        sharp = Part.makeBox(30, 30, 5).fuse(
+            Part.makeCylinder(5, 10, V(15, 15, 5))).removeSplitter().Solids[0]
+        edges = _circles(sharp, 5)
+        part = sharp.makeChamfer(1.0, edges)
+        faces = [_of(part, "Plane", _flat_at(5))[0], _of(part, "Cylinder")[0]]
+    else:  # a frustum's top rim
+        sharp = Part.makeCone(6, 4, 10)
+        edges = _circles(sharp, 10)
+        part = sharp.makeChamfer(1.0, edges)
+        faces = [_of(part, "Plane", _flat_at(10))[0],
+                 _of(part, "Cone", lambda f: f.BoundBox.ZMin < 1)[0]]
+    return sharp, edges, part, faces
+
+
+@pytest.mark.parametrize("case, radius", [
+    ("boss rim", 1.0), ("boss rim", 2.0), ("hole rim", 1.0), ("hole rim", 2.0),
+    ("boss root", 1.0), ("boss root", 2.0),
+    # At the frustum's 101-degree rim an r 1 ball touches the cone 0.82 from
+    # the corner, inside the 1 mm chamfer: refused, rightly.
+    ("frustum rim", 2.0)])
+def test_about_an_axis_it_is_occts_round_on_the_sharp_rim(case, radius):
+    from freecad.blend import face_blend
+
+    sharp, edges, part, faces = _revolved_case(case)
+    result = face_blend.blend(part, faces, radius)
+    assert _clean(result)
+    assert result.Volume == pytest.approx(sharp.makeFillet(radius, edges).Volume, abs=1e-9)
+
+
+def test_about_an_axis_g2_builds():
+    from freecad.blend import face_blend
+    from freecad.blend.geometry import G2, Law
+
+    _, _, part, faces = _revolved_case("boss rim")
+    assert _clean(face_blend.blend(part, faces, Law([(0, 2)], G2)))
+
+
+def _d():
+    import FreeCAD
+    import Part
+
+    cylinder = Part.makeCylinder(10, 10)
+    box = Part.makeBox(20, 20, 10, FreeCAD.Vector(-10, 0, 0))
+    return cylinder.common(box).removeSplitter().Solids[0]
+
+
+def _extruded_case(case):
+    import FreeCAD
+    import Part
+
+    from freecad.blend import surface
+
+    if case == "d seam":
+        sharp = _d()
+        edges = [e for e in sharp.Edges if surface.along(sharp, e)][:1]
+        part = sharp.makeChamfer(1.0, edges)
+        faces = [_of(part, "Plane", lambda f: f.BoundBox.YMax < 1e-6)[0],
+                 _of(part, "Cylinder")[0]]
+    else:  # the seam of a D-shaped pocket, concave
+        sharp = Part.makeBox(40, 40, 15).cut(
+            _d().translate(FreeCAD.Vector(20, 15, 5))).Solids[0]
+        edges = [e for e in sharp.Edges if surface.along(sharp, e)][:1]
+        part = sharp.makeChamfer(1.0, edges)
+        faces = [_of(part, "Plane", lambda f: abs(f.BoundBox.YMin - 15) < 1e-6
+                     and abs(f.BoundBox.YMax - 15) < 1e-6)[0], _of(part, "Cylinder")[0]]
+    return sharp, edges, part, faces
+
+
+@pytest.mark.parametrize("case", ["d seam", "pocket seam"])
+@pytest.mark.parametrize("radius", [1.0, 2.0])
+def test_running_one_way_it_is_occts_round_on_the_sharp_seam(case, radius):
+    from freecad.blend import face_blend
+
+    sharp, edges, part, faces = _extruded_case(case)
+    result = face_blend.blend(part, faces, radius)
+    assert _clean(result)
+    assert result.Volume == pytest.approx(sharp.makeFillet(radius, edges).Volume, abs=1e-9)
+
+
+def test_between_two_cylinders_running_one_way():
+    import FreeCAD
+    import Part
+
+    from freecad.blend import face_blend
+
+    V = FreeCAD.Vector
+    lens = Part.makeCylinder(10, 10).common(
+        Part.makeCylinder(10, 10, V(12, 0, 0))).removeSplitter().Solids[0]
+    tip = [e for e in lens.Edges if e.Curve.TypeId == "Part::GeomLine"
+           and e.BoundBox.YMax < 0][0]
+    flattened = lens.cut(Part.makeBox(4, 4, 12, V(4, -11, -1))).removeSplitter().Solids[0]
+    walls = [f for f in flattened.Faces if f.Surface.TypeId == "Part::GeomCylinder"]
+    assert len(walls) == 2
+    result = face_blend.blend(flattened, walls, 2.0)
+    assert _clean(result)
+    assert result.Volume == pytest.approx(lens.makeFillet(2.0, [tip]).Volume, abs=1e-5)
+
+
+@pytest.mark.parametrize("case, words", [
+    ("law about an axis", "one size all the way round"),
+    ("law one way", "constant and round only"),
+    ("frustum at r 1", "runs off one of the faces"),
+    ("tilted", "neither share an axis nor run the same way"),
+    ("the rim itself", "share an edge"),
+])
+def test_curved_refusals_say_why(case, words):
+    import FreeCAD
+    import Part
+
+    from freecad.blend import face_blend
+    from freecad.blend.geometry import Law
+
+    if case == "law about an axis":
+        _, _, part, faces = _revolved_case("boss rim")
+        size = Law([(0, 1), (1, 2)])
+    elif case == "law one way":
+        _, _, part, faces = _extruded_case("d seam")
+        size = Law([(0, 1), (1, 2)])
+    elif case == "frustum at r 1":
+        _, _, part, faces = _revolved_case("frustum rim")
+        size = 1.0
+    elif case == "tilted":
+        part = Part.makeCylinder(5, 10).cut(
+            Part.makeBox(20, 20, 20, FreeCAD.Vector(-10, -10, 8)).rotate(
+                FreeCAD.Vector(0, 0, 8), FreeCAD.Vector(1, 0, 0), 20))
+        part = part.cut(Part.makeBox(20, 2, 20, FreeCAD.Vector(-10, -6, -1)))
+        faces = [_of(part, "Plane", lambda f: f.BoundBox.ZMax > 7)[0],
+                 _of(part, "Cylinder")[0]]
+        size = 1.0
+    else:
+        part = Part.makeCylinder(5, 10)
+        faces = [_of(part, "Plane", _flat_at(10))[0], _of(part, "Cylinder")[0]]
+        size = 1.0
+    with pytest.raises(face_blend.NotBuildable, match=words):
+        face_blend.plan(part, faces, size)
