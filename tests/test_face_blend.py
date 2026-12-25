@@ -364,8 +364,8 @@ def test_between_two_cylinders_running_one_way():
 
 
 @pytest.mark.parametrize("case, words", [
-    ("law about an axis", "one size all the way round"),
-    ("law one way", "constant and round only"),
+    ("law about an axis", "ends at a different size"),
+    ("g2 one way", "round only, not G2"),
     ("frustum at r 1", "runs off one of the faces"),
     ("tilted", "neither share an axis nor run the same way"),
     ("the rim itself", "share an edge"),
@@ -375,14 +375,14 @@ def test_curved_refusals_say_why(case, words):
     import Part
 
     from freecad.blend import face_blend
-    from freecad.blend.geometry import Law
+    from freecad.blend.geometry import G2, Law
 
     if case == "law about an axis":
         _, _, part, faces = _revolved_case("boss rim")
         size = Law([(0, 1), (1, 2)])
-    elif case == "law one way":
+    elif case == "g2 one way":
         _, _, part, faces = _extruded_case("d seam")
-        size = Law([(0, 1), (1, 2)])
+        size = Law([(0, 2)], G2)
     elif case == "frustum at r 1":
         _, _, part, faces = _revolved_case("frustum rim")
         size = 1.0
@@ -400,3 +400,109 @@ def test_curved_refusals_say_why(case, words):
         size = 1.0
     with pytest.raises(face_blend.NotBuildable, match=words):
         face_blend.plan(part, faces, size)
+
+
+# -- laws on curved faces ------------------------------------------------------
+
+@pytest.mark.parametrize("case", ["boss rim", "hole rim", "boss root", "frustum rim"])
+def test_a_law_round_an_axis_is_the_edge_blend_on_the_sharp_rim(case):
+    from freecad.blend import face_blend, surface
+    from freecad.blend.geometry import Law
+
+    law = Law([(0, 1.5), (0.25, 2.0), (1, 1.5)])
+    sharp, edges, part, faces = _revolved_case(case)
+    result = face_blend.blend(part, faces, law)
+    assert _clean(result)
+    # Both swept through the same sections, each its own way (measured to
+    # within 1e-3 mm^3).
+    reference = surface.surface_built(sharp, [(edges[0], law)])
+    assert result.Volume == pytest.approx(reference.Volume, abs=2e-3)
+
+
+def test_a_law_round_an_axis_starts_at_the_seam_and_turns_its_way():
+    import Part
+
+    from freecad.blend import face_blend, surface
+    from freecad.blend.geometry import Law
+
+    # Lopsided, so begun elsewhere or turned the other way it lies 0.3 mm off.
+    law = Law([(0, 1.5), (0.25, 2.0), (1, 1.5)])
+    sharp, edges, part, faces = _revolved_case("boss rim")
+    result = face_blend.blend(part, faces, law)
+    reference = surface.surface_built(sharp, [(edges[0], law)])
+    worst = 0.0
+    for face in reference.Faces:
+        if face.Surface.TypeId in ("Part::GeomPlane", "Part::GeomCylinder"):
+            continue
+        u0, u1, v0, v1 = face.ParameterRange
+        for i in range(1, 8):
+            for j in range(1, 4):
+                point = face.valueAt(u0 + (u1 - u0) * i / 8, v0 + (v1 - v0) * j / 4)
+                worst = max(worst, result.distToShape(Part.Vertex(point))[0])
+    assert worst < 3e-3
+
+
+def test_a_g2_law_round_an_axis_is_the_edge_blend():
+    from freecad.blend import face_blend, surface
+    from freecad.blend.geometry import G2, Law
+
+    law = Law([(0, 1.5), (0.5, 2.5), (1, 1.5)], G2)
+    sharp, edges, part, faces = _revolved_case("hole rim")
+    result = face_blend.blend(part, faces, law)
+    assert _clean(result)
+    reference = surface.surface_built(sharp, [(edges[0], law)])
+    assert result.Volume == pytest.approx(reference.Volume, abs=1e-6)
+
+
+def _swept_on_sharp(case, law):
+    """The wedge swept through the same sections, cut from (fused on) the
+    sharp part: what the blend must come to."""
+    import Part
+
+    from freecad.blend import face_blend, surface
+
+    sharp, _, part, faces = _extruded_case(case)
+    pair = face_blend.plan(part, faces, law)
+    count = face_blend.STATIONS
+    sections = [pair.maker(pair.start + (pair.end - pair.start) * (i / count),
+                           list(pair.normals), law.at(i / count), pair.convex, law.section)
+                for i in range(count + 1)]
+    wedge = face_blend._solid(surface._sweep_piece(
+        Part.LineSegment(pair.start, pair.end).toShape(), pair.normals[0], sections))
+    return sharp.cut(wedge) if pair.convex else sharp.fuse(wedge)
+
+
+@pytest.mark.parametrize("points", [
+    [(0, 1.0), (1, 2.0)], [(0, 1.0), (0.5, 2.0), (1, 1.5)], [(0, 2.0), (0.5, 1.0), (1, 2.0)]])
+def test_a_law_running_one_way_is_the_swept_ball_on_the_sharp_seam(points):
+    from freecad.blend import face_blend
+    from freecad.blend.geometry import Law
+
+    law = Law(points)
+    changes = []
+    for case in ("d seam", "pocket seam"):
+        _, _, part, faces = _extruded_case(case)
+        result, message = face_blend.solve(part, faces, law)
+        assert result is not None, message
+        assert _clean(result)
+        reference = _swept_on_sharp(case, law)
+        if case == "d seam":  # the pocket's plain reference fails BOP now and then
+            assert result.Volume == pytest.approx(reference.Volume, abs=1e-6)
+        changes.append(result.Volume - part.Volume)
+    # The pocket is the D's mould: what one loses the other gains (to the
+    # fuzzy value, where the pocket needed it).
+    assert changes[0] == pytest.approx(-changes[1], abs=1e-3)
+
+
+def test_a_steep_law_one_way_comes_out_sound_fuzzy():
+    from freecad.blend import face_blend
+    from freecad.blend.geometry import Law
+
+    law = Law([(0, 1.0), (0.4, 2.5), (1, 1.0)])
+    changes = []
+    for case in ("d seam", "pocket seam"):
+        _, _, part, faces = _extruded_case(case)
+        result, message = face_blend.solve(part, faces, law)
+        assert result is not None, message
+        changes.append(result.Volume - part.Volume)
+    assert changes[0] == pytest.approx(-changes[1], abs=1e-3)

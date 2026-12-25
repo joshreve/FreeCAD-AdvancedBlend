@@ -98,7 +98,8 @@ class FacePanel:
         row.addWidget(QtWidgets.QLabel("Law (optional):"))
         self.law = QtWidgets.QLineEdit(model.law_text)
         self.law.setObjectName("BlendFaceLaw")
-        self.law.setPlaceholderText("t:radius, ... along the blend, e.g. 0:2, 0.5:3, 1:2")
+        self.law.setPlaceholderText(
+            "t:radius, ... along the blend (round an axis: from the seam), e.g. 0:2, 0.5:3, 1:2")
         self.law.textChanged.connect(self._set_law)
         row.addWidget(self.law)
         layout.addLayout(row)

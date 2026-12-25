@@ -16,13 +16,16 @@ that is exact:
   (``surface._profile``: round or G2, constant or a law along the line) is
   lofted along the planes' meeting line.
 - **Extruded**: planes and cylinders all running one way (a chamfered seam
-  on a D, a pad's outline). Every cross-section is the same: the rolling
-  ball between a line and a circle, or two circles (``surface.rolled``), its
-  sides arcs on the cylinders; constant and round only.
+  on a D, a pad's outline). Every cross-section is the rolling ball between
+  a line and a circle, or two circles (``surface.rolled``), its sides arcs
+  on the cylinders; round only, constant or a law along the blend (swept
+  along the apex line, the Booleans fuzzy if plain ones are not sound).
 - **Revolved**: a plane square to an axis and cylinders or cones on it (a
   chamfered boss's or hole's rim, a boss's root). In a half-plane through
   the axis both faces are straight, so the flat section, turned all the way
-  round, is exact: round or G2, constant.
+  round, is exact: round or G2, constant; or a law round the axis from the
+  first curved face's seam, its way, ending at the size it starts (swept
+  along the apex's circle in two halves, as a closed edge's law is).
 
 The corner between the apex and the ball's two tangent lines is made whole
 first (filled, convex; emptied, concave), then the wedge (that corner less
@@ -48,6 +51,13 @@ ROUND = 12
 #: How nearly parallel two axes or directions must be.
 PARALLEL = 1e-9
 
+#: The fuzzy values (mm) the corner and wedge are tried at in turn, until
+#: the result is sound. A ball changing size along a cylinder touches it
+#: along a curve its B-spline face only nearly lies on, and plain BOP splits
+#: the part or leaves no solid there now and then; fuzzy, it comes out sound
+#: (measured, 26.3: 4 of 6 such laws plain, 10 of 12 by 1e-3).
+FUZZY = (0.0, 1e-4, 1e-3)
+
 
 class NotBuildable(Exception):
     """These two faces cannot be blended face to face (yet)."""
@@ -59,13 +69,14 @@ class Pair:
     ``geometry.Law`` along the line), and the section maker
     ``maker(point, normals, radius, convex, section)``."""
 
-    def __init__(self, start, end, normals, convex, size, maker=None):
+    def __init__(self, start, end, normals, convex, size, maker=None, faces=()):
         self.start = start
         self.end = end
         self.normals = normals
         self.convex = convex
         self.size = size
         self.maker = maker or _section
+        self.faces = tuple(faces)
 
     def law(self):
         return _law(self.size)
@@ -73,7 +84,8 @@ class Pair:
 
 class Revolved:
     """A planned blend turned all the way round ``axis`` (point, direction):
-    its section at ``apex`` in one half-plane through the axis."""
+    its section at ``apex`` in the half-plane where a law starts, the size
+    going round the right way about the axis's direction."""
 
     def __init__(self, apex, normals, convex, size, axis):
         self.apex = apex
@@ -84,6 +96,18 @@ class Revolved:
 
     def law(self):
         return _law(self.size)
+
+    def section(self, t, corner=False):
+        """The section ``t`` of the way round, or the corner it is cut from."""
+        import FreeCAD
+
+        point, d = self.axis
+        turn = FreeCAD.Rotation(d, 360.0 * t)
+        apex = turn.multVec(self.apex - point) + point
+        normals = [turn.multVec(n) for n in self.normals]
+        law = self.law()
+        wire = _section(apex, normals, law.at(t), self.convex, law.section)
+        return _corner_wire(wire, apex) if corner else wire
 
 
 def _law(size):
@@ -195,7 +219,7 @@ def _along_line(shape, faces, size, base, d, normals, convex, maker):
                            "places along the blend")
     if last - first < 1e-6:
         raise NotBuildable("the ball's tangent lines do not lie on their faces")
-    return Pair(base + d * first, base + d * last, normals, convex, size, maker)
+    return Pair(base + d * first, base + d * last, normals, convex, size, maker, faces)
 
 
 def _constant(law):
@@ -276,9 +300,9 @@ def _extruded(shape, faces, size, d, shared=()):
     from freecad.blend import surface
 
     law = _law(size)
-    if not _constant(law) or law.section != geometry.CIRCULAR:
+    if law.section != geometry.CIRCULAR:
         raise NotBuildable("a blend between curved faces running one way is built "
-                           "constant and round only")
+                           "round only, not G2")
     import Part
 
     meets = _meet(_traces(faces, faces[0].CenterOfMass, d), d)
@@ -378,21 +402,15 @@ def _revolved(shape, faces, size, axis, shared=()):
 
     point, d = axis
     law = _law(size)
-    if not _constant(law):
-        raise NotBuildable("a blend turned about an axis is built at one size all the "
-                           "way round, not under a law")
-    out = None
-    for f in faces:
-        off = f.CenterOfMass - point
-        off = off - d * off.dot(d)
-        if off.Length > 1e-9:
-            out = off * (1 / off.Length)
-            break
-    if out is None:
-        out = d.cross(FreeCAD.Vector(1, 0, 0))
-        if out.Length < 1e-6:
-            out = d.cross(FreeCAD.Vector(0, 1, 0))
-        out.normalize()
+    if not _constant(law) and abs(law.at(0.0) - law.at(1.0)) > 1e-9:
+        raise NotBuildable("the blend goes all the way round, and its law ends at a "
+                           "different size from the one it starts at")
+    # A law starts where the first curved face's surface does (its seam, where
+    # the sharp edge's circle starts) and runs round its axis's way.
+    s = next(f.Surface for f in faces if f.Surface.TypeId != "Part::GeomPlane")
+    out = s.value(0.0, 0.0) - point
+    out = out - d * out.dot(d)
+    out.normalize()
     lines = []
     for f in faces:
         s = f.Surface
@@ -416,26 +434,34 @@ def _revolved(shape, faces, size, axis, shared=()):
         raise NotBuildable("the faces share an edge: blend that edge instead")
     normals = tuple(_normal_at(f, apex) for f in faces)
     convex = _convex_at(shape, apex)
-    wire = _section(apex, normals, law.points[0][1], convex, law.section)
-    for v in wire.Vertexes:
-        q = v.Point - point
-        if (q - d * q.dot(d)).dot(out) < 1e-9:
-            raise NotBuildable("the ball's section reaches the axis")
-    for face, touch in zip(faces, _touches(wire, apex), strict=True):
-        for k in range(ROUND):
-            turned = FreeCAD.Rotation(d, 360.0 * k / ROUND).multVec(touch - point) + point
-            if not face.isInside(turned, 1e-6, True):
-                raise NotBuildable("the ball's tangent circle runs off one of the faces")
-    return Revolved(apex, normals, convex, size, (point, d))
+    planned = Revolved(apex, normals, convex, size, (point, d))
+    sizes = (0.0,) if _constant(law) else tuple(k / STATIONS for k in range(STATIONS))
+    for t in sizes:
+        wire = planned.section(t)
+        turn = FreeCAD.Rotation(d, 360.0 * t)
+        across = turn.multVec(out)
+        for v in wire.Vertexes:
+            q = v.Point - point
+            if (q - d * q.dot(d)).dot(across) < 1e-9:
+                raise NotBuildable("the ball's section reaches the axis")
+        for face, touch in zip(faces, _touches(wire, turn.multVec(apex - point) + point),
+                               strict=True):
+            for k in range(ROUND):
+                turned = FreeCAD.Rotation(d, 360.0 * k / ROUND).multVec(touch - point) + point
+                if not face.isInside(turned, 1e-6, True):
+                    raise NotBuildable("the ball's tangent circle runs off one of the faces")
+    return planned
 
 
 # -- build ---------------------------------------------------------------------
 
-def build(shape, pair):
+def build(shape, pair, fuzzy=0.0):
     """The part with the blend: its corner made whole, then its wedge cut
-    out (convex) or fused on (concave)."""
+    out (convex) or fused on (concave), the Booleans at ``fuzzy``."""
     if isinstance(pair, Revolved):
         wedge, corner = _revolved_solids(pair)
+    elif pair.maker is not _section and not _constant(pair.law()):
+        wedge, corner = _reaching_solids(pair)
     else:
         wedge, corner = _lofted_solids(pair)
     for solid in (wedge, corner):
@@ -446,7 +472,10 @@ def build(shape, pair):
     # is first made whole (convex: filled; concave: emptied), then the wedge
     # taken off it or put in. A plain cut alone would miss where the ball's
     # arc lies outside the part (a 1 mm chamfer under an r 1 round).
-    made = shape.fuse(corner).cut(wedge) if pair.convex else shape.cut(corner).fuse(wedge)
+    if pair.convex:
+        made = shape.fuse([corner], fuzzy).cut([wedge], fuzzy)
+    else:
+        made = shape.cut([corner], fuzzy).fuse([wedge], fuzzy)
     result = made.removeSplitter()
     if len(result.Solids) == 1:
         solid = result.Solids[0]
@@ -487,15 +516,123 @@ def _lofted_solids(pair):
     return wedge, corner
 
 
+def _reaching_solids(pair):
+    """A size changing along a cylinder. Lofted, a section's side on the
+    cylinder comes out a B-spline only near it, and BOP goes wrong against
+    the face it nearly lies on (measured, 26.3: the cut took nothing off or
+    left no solid). So the corner is the faces' own half-spaces, within a
+    section that reaches out past the faces (into the air, convex; into the
+    material, concave) and is closed by a chord: its sides are the faces
+    themselves. The wedge is swept along the apex line, as a closed edge's
+    is, which BOP takes where a loft through the same sections fails.
+
+    The corner's section crosses each face halfway between the face's edge
+    nearest the apex and the tangent point, not at the tangent point: there
+    its edge and the wedge's, each only near the other, leave slivers (a
+    bulging law failed BOP so). From there to the tangent point the face is
+    already there, so nothing is missed."""
+    import Part
+
+    from freecad.blend import surface
+
+    law = pair.law()
+    sign = 1.0 if pair.convex else -1.0
+    reach = 4 * max(f.BoundBox.DiagonalLength for f in pair.faces)
+    wedges, chords = [], []
+    for i in range(STATIONS + 1):
+        t = i / STATIONS
+        point = pair.start + (pair.end - pair.start) * t
+        radius = law.at(t)
+        wire = pair.maker(point, list(pair.normals), radius, pair.convex, law.section)
+        wedges.append(wire)
+        crossings = [_crossing(f, point, touch, radius)
+                     for f, touch in zip(pair.faces, _touches(wire, point), strict=True)]
+        (a1, n1), (a2, n2) = crossings
+        tip = point + (pair.normals[0] + pair.normals[1]) * (sign * radius)
+        # Every section begins at the first crossing, the same way round: a
+        # loft through wires begun anywhere twists.
+        out = Part.makePolygon([a1, a1 + n1 * (sign * radius), tip,
+                                a2 + n2 * (sign * radius), a2]).Edges
+        chords.append(Part.Wire(out + [Part.LineSegment(a2, a1).toShape()]))
+    spine = Part.LineSegment(pair.start, pair.end).toShape()
+    wedge = _solid(surface._sweep_piece(spine, pair.normals[0], wedges))
+    corner = Part.makeLoft(chords, True, False)
+    for face in pair.faces:
+        corner = corner.common(_behind(face, -sign, reach))
+    return wedge, _solid(corner)
+
+
+def _crossing(face, point, touch, radius):
+    """Where the corner's section crosses ``face``, and the face's normal
+    there: halfway from the face's edge nearest the apex ``point`` to the
+    tangent point ``touch``; a little past the tangent point if the face
+    begins there."""
+    import Part
+
+    edge = face.distToShape(Part.Vertex(point))[1][0][0]
+    if (touch - edge).Length > 1e-3 * radius:
+        at = (edge + touch) * 0.5
+    else:
+        at = touch + (touch - point) * 0.1
+    return at, _normal_at(face, at)
+
+
+def _behind(face, side, reach):
+    """The side of ``face``'s surface its normal points away from
+    (``side`` -1) or towards (+1), out to ``reach``."""
+    import FreeCAD
+    import Part
+
+    s = face.Surface
+    middle = face.CenterOfMass
+    n = _normal_at(face, middle)
+    if s.TypeId == "Part::GeomPlane":
+        sheet = Part.Plane(middle, n).toShape(-reach, reach, -reach, reach)
+        return sheet.extrude(n * (side * reach))
+    axis = s.Axis * (1 / s.Axis.Length)
+    solid = Part.makeCylinder(s.Radius, 2 * reach, s.Center - axis * reach, axis)
+    off = middle - s.Center
+    outward = n.dot(off - axis * off.dot(axis)) > 0
+    if outward == (side < 0):  # towards the axis: the cylinder itself
+        return solid
+    box = Part.makeBox(2 * reach, 2 * reach, 2 * reach,
+                       middle - FreeCAD.Vector(reach, reach, reach))
+    return box.cut(solid)
+
+
 def _revolved_solids(pair):
     import Part
 
-    law = pair.law()
-    wire = _section(pair.apex, pair.normals, law.points[0][1], pair.convex, law.section)
     point, d = pair.axis
+    if not _constant(pair.law()):
+        return _swept_round(pair, False), _swept_round(pair, True)
+    wire = pair.section(0.0)
     wedge = Part.Face(wire).revolve(point, d, 360.0)
-    corner = Part.Face(_corner_wire(wire, pair.apex)).revolve(point, d, 360.0)
+    corner = Part.Face(pair.section(0.0, True)).revolve(point, d, 360.0)
     return _solid(wedge), _solid(corner)
+
+
+def _swept_round(pair, corner):
+    """A section that changes size going round, swept along the apex's
+    circle in two open halves, as a closed edge's wedge is (a closed spine
+    with several sections does not build)."""
+    import Part
+
+    from freecad.blend import surface
+
+    point, d = pair.axis
+    off = pair.apex - point
+    centre = point + d * off.dot(d)
+    radial = pair.apex - centre
+    circle = Part.Circle(centre, d, radial.Length)
+    circle.XAxis = radial
+    halves = []
+    for a, b in ((0.0, 0.5), (0.5, 1.0)):
+        ts = [a + (b - a) * i / STATIONS for i in range(STATIONS + 1)]
+        spine = Part.Edge(circle, 2 * math.pi * a, 2 * math.pi * b)
+        halves.append(surface._sweep_piece(spine, d, [pair.section(t, corner) for t in ts]))
+    solid = halves[0].fuse(halves[1]).removeSplitter()
+    return _solid(solid)
 
 
 def _solid(shape):
@@ -508,24 +645,42 @@ def _solid(shape):
     return Part.Solid(Part.Shell(shape.Faces))
 
 
+def _built(shape, pair):
+    """``(result, None)``: the first sound build of :data:`FUZZY`; or
+    ``(None, why)``, why the first try failed."""
+    from freecad.blend import validate
+
+    why = None
+    for fuzzy in FUZZY:
+        try:
+            result = build(shape, pair, fuzzy)
+        except Exception as exc:  # noqa: BLE001 - OCCT raises its own types
+            why = why or "the construction failed (%s)" % exc
+            continue
+        verdict = validate.validate(result, shape)
+        if verdict:
+            return result, None
+        why = why or "the result is not sound (%s)" % "; ".join(verdict.reasons)
+    return None, why
+
+
 def blend(shape, faces, size):
     """Plan and build in one go; raises :class:`NotBuildable` or RuntimeError."""
-    return build(shape, plan(shape, faces, size))
+    result, why = _built(shape, plan(shape, faces, size))
+    if result is None:
+        raise RuntimeError(why)
+    return result
 
 
 def solve(shape, faces, size):
     """``(result, message)``: the blend, validated, and what was built; or
     ``None`` and why not. Never raises for a request that does not fit."""
-    from freecad.blend import validate
-
     try:
-        result = blend(shape, faces, size)
+        result, why = _built(shape, plan(shape, faces, size))
     except NotBuildable as exc:
         return None, "Not blended face to face: %s." % exc
     except Exception as exc:  # noqa: BLE001 - OCCT raises its own types
         return None, "Not blended face to face: the construction failed (%s)." % exc
-    verdict = validate.validate(result, shape)
-    if not verdict:
-        return None, "Not blended face to face: the result is not sound (%s)." % (
-            "; ".join(verdict.reasons))
+    if result is None:
+        return None, "Not blended face to face: %s." % why
     return result, "Blended face to face: volume %+.3f mm^3." % (result.Volume - shape.Volume)

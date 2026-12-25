@@ -30,7 +30,9 @@ So the first job here is not exotic geometry. It is honesty.
   chamfer rounded). A radius, a law along the blend, or G2. Between two flat
   faces, faces about one axis (a chamfered boss or hole rim, a boss's root)
   or planes and cylinders running one way (a D's chamfered seam), it is
-  exactly the round the faces' own corner would have had; stock
+  exactly the round the faces' own corner would have had; a law round an
+  axis starts at the face's seam, and running one way the blend is round
+  only; stock
   `Part::Fillet` cannot be asked for it at all. It refuses with the reason
   when the ball misses a face, the faces are parallel or already share an
   edge, and keeps the two faces through upstream renumbering as edges are.
@@ -215,7 +217,7 @@ python -I demo/make_demo.py --chamfer demo/AdvancedBlend-chamfer-demo.FCStd
 |---|---|
 | B0 | Benchmark corpus ✔ |
 | B1 | Pre-flight, validation, strategy solver, crash isolation, the panel, toponaming edge refs ✔ |
-| B2 | Surface-built blends: radius laws and G2 ✔; corner patches, even, uneven or under a law ✔; curved edges between faces straight across them (rims, roots, outlines) ✔; curved edges at a corner ✔; face-to-face between flat faces, about an axis, or running one way ✔ (other curved faces to come) |
+| B2 | Surface-built blends: radius laws and G2 ✔; corner patches, even, uneven or under a law ✔; curved edges between faces straight across them (rims, roots, outlines) ✔; curved edges at a corner ✔; face-to-face between flat faces, about an axis, or running one way, laws too ✔ (other curved faces to come) |
 | B2b | Bridges: diagnosis, suppress/restore, cliff, full round, fit radius ✔; curved faces to come |
 | B3 | *Optional*, upstream only — see `CONTEXT.md` §C++ |
 

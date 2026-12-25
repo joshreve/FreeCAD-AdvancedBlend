@@ -876,7 +876,33 @@ ball inside: removing), concave when each lies in front (filling).
   the surfaces' meeting nearest both faces. The corner wire keeps the
   apex-first triangle where the sides are straight (begun at a side's end,
   a lofted law's corner left the wedge between stations, BOP failed).
-- Not done: laws on curved faces, other surfaces (spheres, tori,
+- **Laws on curved faces (2026-12-25, later still)**. *Round an axis*: t
+  runs from the first curved face's seam (its u = 0, where the sharp rim's
+  circle starts) round its axis's way, and must end at the size it starts,
+  as a closed edge's law must. The sections, the flat one turned to each
+  station, are swept along the apex's circle in two open halves through
+  `surface._sweep_piece`, as a closed edge's law is (a closed spine with
+  several sections does not build). Against the surface builder's law on
+  the sharp rim: G2 to 1e-12 and a symmetric round law exact; a lopsided
+  round law within 1e-3 mm^3 (points on the edge path's blend face within
+  1.6e-3 of ours, where a law begun elsewhere or turned the other way lies
+  0.3 mm off); the panel too, and after the cylinder grew upstream.
+  *Running one way*: round only. Lofted, a section's side on a cylinder is
+  a B-spline only near it, and BOP fails against the face it nearly lies on
+  (the cut took nothing off, or left no solid); so the corner here is the
+  faces' own half-spaces within a section that reaches out past the faces
+  and crosses them halfway between their edge nearest the apex and the
+  tangent point (at the tangent point, its edge and the wedge's, each only
+  near the other, left slivers), and the wedge is swept along the apex
+  line. Even so a ball changing size along a cylinder, tangent to it along
+  a curve, splits the part or leaves no solid under plain BOP now and then
+  (also when cut from the sharp part, edge-blend fashion), so the Booleans
+  are tried plain, then fuzzy at 1e-4 and 1e-3 mm (`FUZZY`), the first
+  sound result kept: plain 4 of 6 laws, fuzzy 10 of 12; a four-point law on
+  the pocket and a law whose tangent point lands exactly on the chamfer's
+  edge are refused as not sound. Linear and bulging laws match the swept
+  wedge cut from the sharp D to 1e-7; the pocket gains what the D loses.
+- Not done: other surfaces (spheres, tori,
   B-splines) and curved pairs that neither share an axis nor run one way
   (the ball's centre on the intersection of offset surfaces), more than two
   faces (face sets), a full round of three faces, and a corpus column (the
@@ -956,7 +982,8 @@ offer (`rib-root-meets-plate-edge`, `shell-outward-all-edges`) are OCCT failures
 
 B2, remaining: curved edges in tangent chains, faces that curve across the
 edge (beyond a cylinder along a straight one: spheres, tori, laws there),
-and face-to-face blends on general curved faces or face sets. Bridges, remaining: R2 and R3
+and face-to-face blends on general curved faces, face sets, or G2 running
+one way. Bridges, remaining: R2 and R3
 on curved faces (`Surface::Extend`), R3 where cliff edges meet at a corner
 (`pocket-floor-oversized`), diagnosis of circular edges (`boss-root-oversized`).
 See `workspaces/freecad-blend-ISSUES.md`. B3 stays unstarted: the corpus
