@@ -19,7 +19,7 @@ from freecad.blend import geometry
 
 TYPE = "Blend::AdvancedBlend"
 SECTIONS = ["Circular", "Smooth (G2)"]
-KINDS = ["Fillet", "Chamfer"]
+KINDS = ["Fillet", "Chamfer", "Face to face"]
 SAMPLES = 5
 
 
@@ -57,6 +57,49 @@ def create(doc, base, specs, attempts=None, name="Blend", accept="", angles=None
     _attach_view(obj)
     doc.recompute()
     return obj
+
+
+def create_faces(doc, base, names, size, name="FaceBlend"):
+    """Add an AdvancedBlend between two faces of ``base`` (``names``, "FaceN")
+    at ``size``: a radius, or a ``geometry.Law`` along the blend. Returns it.
+
+    The two faces sit in ``Edges`` as edges do for the other kinds: the same
+    link, so toponaming keeps them through upstream renumbering."""
+    obj = doc.addObject("Part::FeaturePython", name)
+    AdvancedBlend(obj)
+    obj.Kind = KINDS[2]
+    obj.Edges = (base, list(names))
+    write_face_size(obj, size)
+    _attach_view(obj)
+    doc.recompute()
+    return obj
+
+
+def write_face_size(obj, size):
+    law = size if isinstance(size, geometry.Law) else None
+    first = law.at(0.0) if law else float(size)
+    obj.Radii = [first]
+    obj.EndRadii = [law.at(1.0) if law else first]
+    obj.Laws = [law.format() if law else ""]
+    obj.Section = SECTIONS[1] if law and law.section == geometry.G2 else SECTIONS[0]
+
+
+def face_size(obj):
+    """The size a face-to-face blend is asked for: a radius or a law."""
+    section = geometry.G2 if obj.Section == SECTIONS[1] else geometry.CIRCULAR
+    laws = list(obj.Laws)
+    law = geometry.Law.parse(laws[0], section) if laws and laws[0] else None
+    if law is not None:
+        return law
+    radius = obj.Radii[0] if obj.Radii else 1.0
+    end = obj.EndRadii[0] if obj.EndRadii else radius
+    if section == geometry.G2 or abs(end - radius) > 1e-12:
+        return geometry.Law([(0.0, radius), (1.0, end)], section)
+    return radius
+
+
+def is_faces(obj):
+    return getattr(obj, "Kind", KINDS[0]) == KINDS[2]
 
 
 def write_chamfers(obj, shape, chamfers, edges, angles=None):
@@ -130,9 +173,14 @@ class AdvancedBlend:
             obj.Section = SECTIONS[0]
         if "Kind" not in obj.PropertiesList:
             obj.addProperty("App::PropertyEnumeration", "Kind", "Blend",
-                            "A fillet (rounded), or a chamfer (cut flat)")
+                            "A fillet (rounded), a chamfer (cut flat), or a fillet "
+                            "between two faces that share no edge (Edges holds the faces)")
             obj.Kind = KINDS
             obj.Kind = KINDS[0]
+        elif list(obj.getEnumerationsOfProperty("Kind")) != KINDS:
+            kind = obj.Kind  # saved before a kind was added
+            obj.Kind = KINDS
+            obj.Kind = kind
         add("App::PropertyFloatList", "OtherDistances",
             "Chamfer: the distance along each edge's other face; Radii is along "
             "the face FirstFaces marks")
@@ -172,6 +220,9 @@ class AdvancedBlend:
     def execute(self, obj):
         from freecad.blend import bridge, strategies
 
+        if is_faces(obj):
+            self._faces(obj)
+            return
         base, names = _link(obj)
         shape = base.Shape
         edges, notes, recovered = resolve(shape, names, obj.Fingerprints)
@@ -202,6 +253,31 @@ class AdvancedBlend:
             notes + [w["reason"] for w in warnings]
             + ([obj.BridgeNote[0].upper() + obj.BridgeNote[1:] + "."] if obj.BridgeNote else [])
             + ["Built with '%s' after %d attempt(s)." % (winner.name, len(attempts))])
+
+    @staticmethod
+    def _faces(obj):
+        from freecad.blend import face_blend
+
+        base, names = _link(obj)
+        shape = base.Shape
+        faces = []
+        for name in names:
+            face = _face_by_name(shape, name)
+            if face is None:
+                reason = ("%s is gone: an upstream change removed it. Pick the two faces "
+                          "again." % _plain(name))
+                obj.Diagnostics = reason
+                raise RuntimeError(reason)
+            faces.append(face)
+        result, message = face_blend.solve(shape, faces, face_size(obj))
+        if result is None:
+            obj.Diagnostics = message
+            raise RuntimeError(message)
+        obj.Shape = result
+        obj.Strategy = "face_to_face"
+        obj.BridgeShape = _empty()
+        obj.BridgeNote = ""
+        obj.Diagnostics = message
 
     @staticmethod
     def _accepted(obj, shape, specs, names, edges, recovered, notes):
@@ -327,6 +403,18 @@ def resolve(shape, names, fingerprints):
 
 def _plain(name):
     return name.lstrip("?").split(";")[-1] or name
+
+
+def _face_by_name(shape, name):
+    if name.startswith("?") or not name.startswith("Face"):
+        return None
+    try:
+        number = int(name[4:])
+    except ValueError:
+        return None
+    if 1 <= number <= len(shape.Faces):
+        return shape.Faces[number - 1]
+    return None
 
 
 def _by_name(shape, name):

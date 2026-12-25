@@ -14,6 +14,8 @@ class ViewProviderAdvancedBlend:
         self.Object = vobj.Object
 
     def getIcon(self):
+        if getattr(getattr(self, "Object", None), "Kind", "") == "Face to face":
+            return os.path.join(ICONS, "faceblend.svg")
         return os.path.join(ICONS, "blend.svg")
 
     def claimChildren(self):
@@ -23,6 +25,11 @@ class ViewProviderAdvancedBlend:
     def setEdit(self, vobj, mode=0):
         if mode != 0:
             return None
+        from freecad.blend import advanced
+        if advanced.is_faces(vobj.Object):
+            from freecad.blend import face_panel
+            face_panel.edit(vobj.Object)
+            return True
         from freecad.blend import panel
         panel.edit(vobj.Object)
         return True

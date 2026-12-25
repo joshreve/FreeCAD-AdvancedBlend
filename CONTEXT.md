@@ -61,6 +61,9 @@ freecad/blend/
                   restore, bridge_r2 extend/trim, bridge_r3 cliff) and
                   approximate suggestions (full round, fit radius, sliver,
                   partial), never built without the person's Apply.
+  corner.py       Corner patches where surface-built blends meet at a vertex.
+  face_blend.py   Face-to-face blends: a ball between two faces sharing no edge.
+  face_panel.py   Its task panel: Qt-free FaceModel, thin FacePanel.
 corpus/           B0 benchmark. Built BEFORE the tool, on purpose.
   cases.py        The cases: builder, edge selector, radius (or per-edge function).
   oracle.py       Independent judge of a result. Not validate.py.
@@ -817,6 +820,45 @@ Measured and left out:
   whatever tolerance sewing gives them. Bounded by the blends' own end
   curves, the gap is small enough to cover.
 
+## Face-to-face blends (2026-12-25)
+
+`face_blend.py`: a rolling ball between two faces that share no edge, asked
+for in *Blend faces* (`face_panel.py`, two faces of one object selected) and
+stored as an AdvancedBlend of `Kind` "Face to face" (`advanced.create_faces`),
+the two faces in its `Edges` link so toponaming keeps them. Between two flat
+faces the ball's centre runs along a line, and the blend is the edge blend
+their planes' meeting line would have had: `surface._profile` (round or G2,
+constant or a law along the line) lofted along that line, which is not an
+edge of the part. Convex when each face lies behind the other's plane (the
+ball inside: removing), concave when each lies in front (filling).
+
+- **The corner made whole first.** A plain cut of the wedge missed where the
+  ball's arc lies outside the part: a 1 mm chamfer under an r 1 round came
+  back unchanged, valid and wrong (the arc sits outside a leg-1 chamfer up
+  to r 1.707). So the triangle between the planes' line and the two tangent
+  lines is filled (convex) or emptied (concave) before the wedge is cut out
+  or fused on: `(part | corner) - wedge`, `(part - corner) | wedge`. Whatever
+  lay between the faces (a chamfer, two facets, a land) goes, and the result
+  is OCCT's own round on the sharp edge: to 1e-13 at r 1, 2 and 3 on a
+  chamfered box, an inside chamfer at r 1 and 2, two facets at r 3, a 60
+  degree tip at r 2. A law and G2 match the surface builder's on the sharp
+  edge to 1e-6. The corner is lofted as the wedge is (ruled under a law, its
+  tangent lines parted from the wedge's between stations: 122 faces, BOP
+  failed).
+- **The extent**: where the ball's two tangent lines lie on their faces,
+  each line clipped by its face; refused when they end at different places,
+  run off a face (the ball misses it at that size), or cross a hole or a
+  notch. Parallel faces, faces sharing an edge, curved faces: refused by
+  name. A relief groove at an inside corner stays, a tunnel under the round
+  (only the triangle is filled); an enclosed hollow would be refused.
+- **Feature**: `face_size` reads Radii/EndRadii/Laws/Section as one size;
+  `Kind`'s enumeration grows on restore for files saved before it had three.
+  Re-solves on every recompute (a box made longer under the chamfer: still
+  exact). A lost face says so; there is no fingerprint for faces yet.
+- Not done: curved faces (the ball's centre on the intersection of offset
+  surfaces), more than two faces (face sets), a full round of three faces,
+  and a corpus column (the corpus is edge requests).
+
 ## Bridges (2026-12-16/17; plan in workspaces/freecad-blend-BRIDGE-PLAN.md)
 
 A blend that does not fit as asked is no longer just refused. **Diagnosis**
@@ -891,7 +933,7 @@ offer (`rib-root-meets-plate-edge`, `shell-outward-all-edges`) are OCCT failures
 
 B2, remaining: curved edges in tangent chains, faces that curve across the
 edge (beyond a cylinder along a straight one: spheres, tori, laws there),
-and face-to-face blends. Bridges, remaining: R2 and R3
+and face-to-face blends on curved faces or face sets. Bridges, remaining: R2 and R3
 on curved faces (`Surface::Extend`), R3 where cliff edges meet at a corner
 (`pocket-floor-oversized`), diagnosis of circular edges (`boss-root-oversized`).
 See `workspaces/freecad-blend-ISSUES.md`. B3 stays unstarted: the corpus

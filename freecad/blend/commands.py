@@ -8,8 +8,8 @@ import FreeCADGui
 
 ICONS = os.path.join(os.path.dirname(__file__), "resources", "icons")
 
-COMMANDS = ["Blend_Fillet", "Blend_Chamfer", "Blend_SelectChain", "Blend_MaxRadius",
-            "Blend_ExpandToFeatures"]
+COMMANDS = ["Blend_Fillet", "Blend_Chamfer", "Blend_Faces", "Blend_SelectChain",
+            "Blend_MaxRadius", "Blend_ExpandToFeatures"]
 
 
 def _selected_edges():
@@ -28,6 +28,41 @@ def _selected_names():
         if names:
             return selection.Object, names
     return None, []
+
+
+def _selected_faces():
+    """Return ``(base_object, ["FaceN", "FaceM"])`` when exactly two faces of
+    one object are selected, else ``(None, [])``."""
+    picked = [(s.Object, n) for s in FreeCADGui.Selection.getSelectionEx()
+              for n in s.SubElementNames if n.startswith("Face")]
+    if len(picked) == 2 and picked[0][0] is picked[1][0] and picked[0][1] != picked[1][1]:
+        return picked[0][0], [picked[0][1], picked[1][1]]
+    return None, []
+
+
+class _Faces:
+    def GetResources(self):
+        return {
+            "MenuText": "Blend faces",
+            "ToolTip": (
+                "Fillet between the two selected faces, which need not share an "
+                "edge: the ball rolls on both, and what lies between them goes"
+            ),
+            "Pixmap": os.path.join(ICONS, "faceblend.svg"),
+        }
+
+    def IsActive(self):
+        return bool(_selected_faces()[1]) and not FreeCADGui.Control.activeDialog()
+
+    def Activated(self):
+        from freecad.blend import face_panel
+
+        base, names = _selected_faces()
+        if not names:
+            return
+        radius = FreeCAD.ParamGet(
+            "User parameter:BaseApp/Preferences/Mod/Blend").GetFloat("DefaultRadius", 1.0)
+        face_panel.open_for(base, names, radius)
 
 
 class _Fillet:
@@ -176,6 +211,7 @@ class _ExpandToFeatures:
 def register():
     FreeCADGui.addCommand("Blend_Fillet", _Fillet())
     FreeCADGui.addCommand("Blend_Chamfer", _Chamfer())
+    FreeCADGui.addCommand("Blend_Faces", _Faces())
     FreeCADGui.addCommand("Blend_SelectChain", _SelectChain())
     FreeCADGui.addCommand("Blend_MaxRadius", _MaxRadius())
     FreeCADGui.addCommand("Blend_ExpandToFeatures", _ExpandToFeatures())
