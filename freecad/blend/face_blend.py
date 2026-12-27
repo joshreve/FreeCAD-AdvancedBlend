@@ -21,10 +21,13 @@ that is exact:
   on the cylinders; round or G2 (``surface._rolled_g2``: meeting each face
   with its own curvature), constant or a law along the blend (swept along
   the apex line, the Booleans fuzzy if plain ones are not sound).
-- **Revolved**: a plane square to an axis and cylinders or cones on it (a
-  chamfered boss's or hole's rim, a boss's root). In a half-plane through
-  the axis both faces are straight, so the flat section, turned all the way
-  round, is exact: round or G2, constant; or a law round the axis from the
+- **Revolved**: a plane square to an axis and cylinders, cones, tori and
+  spheres on it (a chamfered boss's or hole's rim, a boss's root, a sphere
+  cap's rim, a domed boss, two spheres). In a half-plane through the axis a
+  plane, cylinder or cone is a line and a sphere or torus a circle, so the
+  ball's section there (the flat one between lines, ``surface.rolled``'s
+  with a circle), turned all the way round, is exact: round or G2,
+  constant; or a law round the axis from the
   first curved face's seam, its way, ending at the size it starts (swept
   along the apex's circle in two halves, as a closed edge's law is).
 
@@ -51,6 +54,10 @@ ROUND = 12
 
 #: How nearly parallel two axes or directions must be.
 PARALLEL = 1e-9
+
+#: The surfaces blended face to face.
+KINDS = ("Part::GeomPlane", "Part::GeomCylinder", "Part::GeomCone", "Part::GeomSphere",
+         "Part::GeomToroid")
 
 #: The fuzzy values (mm) the corner and wedge are tried at in turn, until
 #: the result is sound. A ball changing size along a cylinder touches it
@@ -88,26 +95,31 @@ class Revolved:
     its section at ``apex`` in the half-plane where a law starts, the size
     going round the right way about the axis's direction."""
 
-    def __init__(self, apex, normals, convex, size, axis):
+    def __init__(self, apex, normals, convex, size, axis, maker=None, faces=()):
         self.apex = apex
         self.normals = normals
         self.convex = convex
         self.size = size
         self.axis = axis
+        self.maker = maker or _section
+        self.faces = tuple(faces)
+
+    def turned(self, t):
+        """The apex and normals ``t`` of the way round."""
+        import FreeCAD
+
+        point, d = self.axis
+        turn = FreeCAD.Rotation(d, 360.0 * t)
+        return turn.multVec(self.apex - point) + point, [turn.multVec(n) for n in self.normals]
 
     def law(self):
         return _law(self.size)
 
     def section(self, t, corner=False):
         """The section ``t`` of the way round, or the corner it is cut from."""
-        import FreeCAD
-
-        point, d = self.axis
-        turn = FreeCAD.Rotation(d, 360.0 * t)
-        apex = turn.multVec(self.apex - point) + point
-        normals = [turn.multVec(n) for n in self.normals]
+        apex, normals = self.turned(t)
         law = self.law()
-        wire = _section(apex, normals, law.at(t), self.convex, law.section)
+        wire = self.maker(apex, normals, law.at(t), self.convex, law.section)
         return _corner_wire(wire, apex) if corner else wire
 
 
@@ -160,12 +172,15 @@ def plan(shape, faces, size):
         if shared:  # two planes meet along one line only
             raise NotBuildable("the faces share an edge: blend that edge instead")
         return _flat(shape, faces, size)
-    if not kinds <= {"Part::GeomPlane", "Part::GeomCylinder", "Part::GeomCone"}:
-        raise NotBuildable("only flat, cylindrical and conical faces are blended face "
-                           "to face yet")
+    if not kinds <= set(KINDS):
+        raise NotBuildable("only flat, cylindrical, conical, spherical and toroidal "
+                           "faces are blended face to face yet")
     axis = _common_axis(faces)
     if axis is not None:
         return _revolved(shape, faces, size, axis, shared)
+    if kinds & {"Part::GeomSphere", "Part::GeomToroid"}:
+        raise NotBuildable("a sphere or a torus is blended face to face only with a "
+                           "face turned about one axis with it")
     direction = _common_direction(faces)
     if direction is not None:
         return _extruded(shape, faces, size, direction, shared)
@@ -364,7 +379,7 @@ def _convex_at(shape, apex):
 
 def _axis_of(face):
     s = face.Surface
-    if s.TypeId == "Part::GeomCylinder":
+    if s.TypeId in ("Part::GeomCylinder", "Part::GeomToroid"):
         return s.Center, s.Axis * (1 / s.Axis.Length)
     if s.TypeId == "Part::GeomCone":
         return s.Apex, s.Axis * (1 / s.Axis.Length)
@@ -372,12 +387,28 @@ def _axis_of(face):
 
 
 def _common_axis(faces):
-    """The axis every cylinder and cone turns about, every plane square to
-    it: ``(point, direction)``, or ``None``."""
+    """The axis every cylinder, cone and torus turns about, every sphere's
+    centre on it and every plane square to it: ``(point, direction)``, or
+    ``None``. A sphere turns about any line through its centre: with a plane,
+    the plane's normal through it; with another sphere, the line through
+    both centres."""
     axes = [a for a in (_axis_of(f) for f in faces) if a is not None]
+    centres = [f.Surface.Center for f in faces if f.Surface.TypeId == "Part::GeomSphere"]
+    if not axes and len(centres) == 2:
+        run = centres[1] - centres[0]
+        if run.Length < 1e-9:
+            return None  # one centre: the spheres never meet, or are one
+        axes = [(centres[0], run * (1 / run.Length))]
+    elif not axes and centres:
+        plane = next(f for f in faces if f.Surface.TypeId == "Part::GeomPlane")
+        axes = [(centres[0], _normal(plane))]
     if not axes:
         return None
     point, d = axes[0]
+    for c in centres:
+        off = c - point
+        if (off - d * off.dot(d)).Length > 1e-7:
+            return None
     for p, a in axes[1:]:
         if abs(abs(a.dot(d)) - 1) > PARALLEL:
             return None
@@ -402,39 +433,41 @@ def _revolved(shape, faces, size, axis, shared=()):
     if not _constant(law) and abs(law.at(0.0) - law.at(1.0)) > 1e-9:
         raise NotBuildable("the blend goes all the way round, and its law ends at a "
                            "different size from the one it starts at")
-    # A law starts where the first curved face's surface does (its seam, where
-    # the sharp edge's circle starts) and runs round its axis's way.
-    s = next(f.Surface for f in faces if f.Surface.TypeId != "Part::GeomPlane")
-    out = s.value(0.0, 0.0) - point
-    out = out - d * out.dot(d)
-    out.normalize()
-    lines = []
-    for f in faces:
-        s = f.Surface
-        if s.TypeId == "Part::GeomPlane":
-            lines.append((point + d * d.dot(s.Position - point), out))
-        elif s.TypeId == "Part::GeomCylinder":
-            lines.append((point + out * s.Radius, d))
-        else:  # a cone: its line from the apex through its reference circle
-            rim = s.Center + out * s.Radius
-            run = rim - s.Apex
-            lines.append((s.Apex, run * (1 / run.Length)))
-    (p1, u1), (p2, u2) = lines
-    n = u1.cross(u2)
-    if n.Length < 1e-9:
-        raise NotBuildable("the faces are parallel in every section through the axis: "
-                           "no one ball touches both")
-    apex = p1 + u1 * ((p2 - p1).cross(u2).dot(n) / n.dot(n))
-    if d.cross(apex - point).Length < 1e-9:
-        raise NotBuildable("the corner the faces would make is on the axis")
-    if _on_shared(apex, shared):
+    out = _start(faces, point, d)
+    traces = _meridian(faces, (point, d), point + out)
+    meets = _meet([trace[:3] for trace in traces], d.cross(out))
+    meets = [p for p in meets if (p - point - d * d.dot(p - point)).dot(out) > 1e-9]
+    if not meets:
+        if all(trace[0] == "line" for trace in traces):
+            raise NotBuildable("the faces are parallel in every section through the "
+                               "axis: no one ball touches both")
+        raise NotBuildable("the faces' surfaces do not meet, so there is no corner "
+                           "between them to round")
+    free = [p for p in meets if not _on_shared(p, shared)]
+    if not free:
         raise NotBuildable("the faces share an edge: blend that edge instead")
+    import Part
+
+    apex = min(free, key=lambda p: sum(f.distToShape(Part.Vertex(p))[0] for f in faces))
     normals = tuple(_normal_at(f, apex) for f in faces)
     convex = _convex_at(shape, apex)
-    planned = Revolved(apex, normals, convex, size, (point, d))
+    maker = None
+    if any(trace[0] == "circle" for trace in traces):
+        from freecad.blend import surface
+
+        def meridian(at, normals):
+            return [(kind, a, b, n) for (kind, a, b), n in zip(
+                (trace[:3] for trace in _meridian(faces, (point, d), at, normals)),
+                normals, strict=True)]
+
+        maker = surface.rolled(list(faces), meridian)
+    planned = Revolved(apex, normals, convex, size, (point, d), maker, faces)
     sizes = (0.0,) if _constant(law) else tuple(k / STATIONS for k in range(STATIONS))
     for t in sizes:
-        wire = planned.section(t)
+        try:
+            wire = planned.section(t)
+        except RuntimeError as exc:  # the ball does not fit between the traces
+            raise NotBuildable(str(exc)) from exc
         turn = FreeCAD.Rotation(d, 360.0 * t)
         across = turn.multVec(out)
         for v in wire.Vertexes:
@@ -448,6 +481,57 @@ def _revolved(shape, faces, size, axis, shared=()):
                 if not face.isInside(turned, 1e-6, True):
                     raise NotBuildable("the ball's tangent circle runs off one of the faces")
     return planned
+
+
+def _start(faces, point, d):
+    """The half-plane a law starts in: where the first curved face's
+    surface does (its seam, where the sharp edge's circle starts), its way
+    round; for a sphere not turned about its own axis, any."""
+    import FreeCAD
+
+    for f in faces:
+        if f.Surface.TypeId == "Part::GeomPlane":
+            continue
+        out = f.Surface.value(0.0, 0.0) - point
+        out = out - d * out.dot(d)
+        if out.Length > 1e-6:
+            return out * (1 / out.Length)
+    out = d.cross(FreeCAD.Vector(1, 0, 0))
+    if out.Length < 1e-6:
+        out = d.cross(FreeCAD.Vector(0, 1, 0))
+    return out * (1 / out.Length)
+
+
+def _meridian(faces, axis, at, normals=None):
+    """Each face's trace in the half-plane through the axis and ``at``:
+    ``("line", point on it, direction)`` for a plane, cylinder or cone, or
+    ``("circle", centre, radius)`` for a sphere or torus. Given ``normals``
+    (the section's), a line runs square to its normal, as ``surface.rolled``
+    wants."""
+    point, d = axis
+    out = at - point
+    out = out - d * out.dot(d)
+    out.normalize()
+    found = []
+    for k, f in enumerate(faces):
+        s = f.Surface
+        kind = s.TypeId
+        if kind == "Part::GeomSphere":
+            found.append(("circle", s.Center, s.Radius))
+            continue
+        if kind == "Part::GeomToroid":
+            found.append(("circle", s.Center + out * s.MajorRadius, s.MinorRadius))
+            continue
+        if normals is not None:
+            found.append(("line", at, d.cross(out).cross(normals[k])))
+        elif kind == "Part::GeomPlane":
+            found.append(("line", point + d * d.dot(s.Position - point), out))
+        elif kind == "Part::GeomCylinder":
+            found.append(("line", point + out * s.Radius, d))
+        else:  # a cone: its line from the apex through its reference circle
+            run = s.Center + out * s.Radius - s.Apex
+            found.append(("line", s.Apex, run * (1 / run.Length)))
+    return found
 
 
 # -- build ---------------------------------------------------------------------
@@ -593,15 +677,33 @@ def _behind(face, side, reach):
 
     s = face.Surface
     middle = face.CenterOfMass
+    u, v = s.parameter(middle)
+    middle = s.value(u, v)  # a curved face's centre of mass is off its surface
     n = _normal_at(face, middle)
     if s.TypeId == "Part::GeomPlane":
         sheet = Part.Plane(middle, n).toShape(-reach, reach, -reach, reach)
         return sheet.extrude(n * (side * reach))
-    axis = s.Axis * (1 / s.Axis.Length)
-    solid = Part.makeCylinder(s.Radius, 2 * reach, s.Center - axis * reach, axis)
-    off = middle - s.Center
-    outward = n.dot(off - axis * off.dot(axis)) > 0
-    if outward == (side < 0):  # towards the axis: the cylinder itself
+    if s.TypeId == "Part::GeomSphere":
+        solid = Part.makeSphere(s.Radius, s.Center)
+        outward = n.dot(middle - s.Center) > 0
+    else:
+        axis = s.Axis * (1 / s.Axis.Length)
+        if s.TypeId == "Part::GeomToroid":
+            solid = Part.makeTorus(s.MajorRadius, s.MinorRadius, s.Center, axis)
+            off = middle - s.Center
+            radial = off - axis * off.dot(axis)
+            tube = s.Center + radial * (s.MajorRadius / radial.Length)
+            outward = n.dot(middle - tube) > 0
+        elif s.TypeId == "Part::GeomCone":
+            run = axis if (middle - s.Apex).dot(axis) > 0 else axis * -1
+            solid = Part.makeCone(0.0, reach * math.tan(s.SemiAngle), reach, s.Apex, run)
+            off = middle - s.Apex
+            outward = n.dot(off - axis * off.dot(axis)) > 0
+        else:
+            solid = Part.makeCylinder(s.Radius, 2 * reach, s.Center - axis * reach, axis)
+            off = middle - s.Center
+            outward = n.dot(off - axis * off.dot(axis)) > 0
+    if outward == (side < 0):  # towards the inside: the solid itself
         return solid
     box = Part.makeBox(2 * reach, 2 * reach, 2 * reach,
                        middle - FreeCAD.Vector(reach, reach, reach))
@@ -613,15 +715,44 @@ def _revolved_solids(pair):
 
     point, d = pair.axis
     if not _constant(pair.law()):
-        return _swept_round(pair, False), _swept_round(pair, True)
+        wedge = _swept_round(pair, pair.section)
+        if pair.maker is _section:
+            return wedge, _swept_round(pair, lambda t: pair.section(t, True))
+        # A side on a sphere or torus, swept, lies only near it, and BOP
+        # fails against the face (the cut took nothing off): the corner is
+        # the faces' own insides within a section reaching past them, as
+        # running one way.
+        sign = 1.0 if pair.convex else -1.0
+        reach = 4 * max(f.BoundBox.DiagonalLength for f in pair.faces)
+        corner = _swept_round(pair, lambda t: _reaching(pair, t, sign))
+        for face in pair.faces:
+            corner = corner.common(_behind(face, -sign, reach))
+        return wedge, _solid(corner)
     wire = pair.section(0.0)
     wedge = Part.Face(wire).revolve(point, d, 360.0)
     corner = Part.Face(pair.section(0.0, True)).revolve(point, d, 360.0)
     return _solid(wedge), _solid(corner)
 
 
-def _swept_round(pair, corner):
-    """A section that changes size going round, swept along the apex's
+def _reaching(pair, t, sign):
+    """The corner's section ``t`` of the way round, reaching out past the
+    faces and closed by a chord across them (``_reaching_solids``)."""
+    import Part
+
+    apex, normals = pair.turned(t)
+    law = pair.law()
+    radius = law.at(t)
+    wire = pair.maker(apex, normals, radius, pair.convex, law.section)
+    (a1, n1), (a2, n2) = [_crossing(f, apex, touch, radius)
+                          for f, touch in zip(pair.faces, _touches(wire, apex), strict=True)]
+    tip = apex + (normals[0] + normals[1]) * (sign * radius)
+    out = Part.makePolygon([a1, a1 + n1 * (sign * radius), tip,
+                            a2 + n2 * (sign * radius), a2]).Edges
+    return Part.Wire(out + [Part.LineSegment(a2, a1).toShape()])
+
+
+def _swept_round(pair, sections):
+    """``sections(t)``, changing going round, swept along the apex's
     circle in two open halves, as a closed edge's wedge is (a closed spine
     with several sections does not build)."""
     import Part
@@ -638,7 +769,7 @@ def _swept_round(pair, corner):
     for a, b in ((0.0, 0.5), (0.5, 1.0)):
         ts = [a + (b - a) * i / STATIONS for i in range(STATIONS + 1)]
         spine = Part.Edge(circle, 2 * math.pi * a, 2 * math.pi * b)
-        halves.append(surface._sweep_piece(spine, d, [pair.section(t, corner) for t in ts]))
+        halves.append(surface._sweep_piece(spine, d, [sections(t) for t in ts]))
     solid = halves[0].fuse(halves[1]).removeSplitter()
     return _solid(solid)
 
@@ -669,7 +800,8 @@ def _built(shape, pair):
         if verdict:
             return result, None
         why = why or "the result is not sound (%s)" % "; ".join(verdict.reasons)
-    return None, why
+    return None, ("the blend could not be joined to the part soundly, plain or fuzzy "
+                  "(first try: %s)" % why)
 
 
 def blend(shape, faces, size):

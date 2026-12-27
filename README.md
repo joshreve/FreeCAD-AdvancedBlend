@@ -28,8 +28,9 @@ So the first job here is not exotic geometry. It is honesty.
   *Blend faces*: the ball rolls on both, and whatever lies between them goes,
   taken off (a chamfer or a narrow land rounded over) or filled (an inside
   chamfer rounded). A radius, a law along the blend, or G2. Between two flat
-  faces, faces about one axis (a chamfered boss or hole rim, a boss's root)
-  or planes and cylinders running one way (a D's chamfered seam), it is
+  faces, faces about one axis (a chamfered boss or hole rim, a boss's root,
+  a sphere cap's rim, a domed boss, two spheres, a torus) or planes and
+  cylinders running one way (a D's chamfered seam), it is
   exactly the round the faces' own corner would have had (G2 meets a
   cylinder with its curvature); a law round an axis starts at the face's
   seam; stock
@@ -217,7 +218,7 @@ python -I demo/make_demo.py --chamfer demo/AdvancedBlend-chamfer-demo.FCStd
 |---|---|
 | B0 | Benchmark corpus ✔ |
 | B1 | Pre-flight, validation, strategy solver, crash isolation, the panel, toponaming edge refs ✔ |
-| B2 | Surface-built blends: radius laws and G2 ✔; corner patches, even, uneven or under a law ✔; curved edges between faces straight across them (rims, roots, outlines) ✔; curved edges at a corner ✔; face-to-face between flat faces, about an axis, or running one way, laws too ✔ (other curved faces to come) |
+| B2 | Surface-built blends: radius laws and G2 ✔; corner patches, even, uneven or under a law ✔; curved edges between faces straight across them (rims, roots, outlines) ✔; curved edges at a corner ✔; face-to-face between flat faces, about an axis (spheres and tori too), or running one way, laws too ✔ (other curved faces to come) |
 | B2b | Bridges: diagnosis, suppress/restore, cliff, full round, fit radius ✔; curved faces to come |
 | B3 | *Optional*, upstream only — see `CONTEXT.md` §C++ |
 

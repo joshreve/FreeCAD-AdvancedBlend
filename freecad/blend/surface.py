@@ -1516,13 +1516,16 @@ def default_profile(shape, edge):
     return _profile
 
 
-def rolled(faces):
+def rolled(faces, traces=None):
     """The rolling ball's section between ``faces``, a cylinder's side an arc
     on its circle, the ball touching the circle: the same at every station of
-    a straight edge with the cylinder's axis its way (``along``)."""
+    a straight edge with the cylinder's axis its way (``along``). Or between
+    the ``traces(point, normals)`` given, each ``("line", point, direction,
+    normal)`` or ``("circle", centre, radius, normal)`` in the section's plane
+    (a sphere's or a torus's in a half-plane through its axis)."""
     import Part
 
-    def traces(point, normals):
+    def along_traces(point, normals):
         d = normals[0].cross(normals[1])
         d.normalize()
         found = []
@@ -1534,6 +1537,8 @@ def rolled(faces):
             else:
                 found.append(("line", point, d.cross(n), n))
         return found
+
+    traces = traces or along_traces
 
     def profile(point, normals, radius, convex, section):
         sign = 1.0 if convex else -1.0

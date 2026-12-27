@@ -915,8 +915,32 @@ ball inside: removing), concave when each lies in front (filling).
   rounded), so `build` now checks the wedge took off (put on) all of its
   volume, to 1e-3 of it, and raises if not, so the next fuzzy value is
   tried. The edge path still builds only round along a seam (`_edge_scope`).
-- Not done: other surfaces (spheres, tori,
-  B-splines) and curved pairs that neither share an axis nor run one way
+- **Spheres and tori (2026-12-26)**: in the revolved family. A torus has
+  its axis; a sphere turns about any line through its centre: with a plane
+  the plane's normal through it, with another sphere the line through both
+  centres, with anything else that thing's axis if the centre is on it
+  (`_common_axis`). In the half-plane a sphere's or torus's trace is a
+  circle (`_meridian`), the apex where the traces meet (`_meet`: the meeting
+  off the axis's far side, not on a shared edge, nearest both faces), and
+  the section `surface.rolled` given those traces (it now takes a
+  `traces` function), turned 360 degrees; between straight traces still
+  `_profile`, so the earlier results stand. Exact: the blend is a torus
+  every point of which is r from the ball centre's circle, and that centre
+  r from both surfaces, to 1e-14 (a cap's rim, a domed boss's root, a ball
+  half sunk in a box, two spheres). OCCT's round on the sharp edge agrees to
+  1e-5 to 8e-5 mm^3: OCCT's blend against a sphere or torus is a B-spline
+  near the torus. A plane and a torus at r 2 to 4e-6; OCCT builds no round
+  at r 1 or 3 there. Laws and G2 round a sphere build on a domed cap, a
+  dome's root and the sunk ball; a lopsided round law on a sharp (60
+  degree) cap's rim and on the flat torus is refused (BOP's
+  curve-on-surface and C0 errors where the swept face meets the sphere,
+  plain or fuzzy, even with the corner built from the faces' half-spaces,
+  which `_behind` now makes for spheres, tori and cones too). A ball too big
+  for the corner (r 3 on a 5 mm cap) is refused as not fitting, no longer
+  as a failed construction; a construction no fuzzy value makes sound now
+  says the blend could not be joined to the part soundly.
+- Not done: other surfaces (B-splines,
+  surfaces of revolution and extrusion) and curved pairs that neither share an axis nor run one way
   (the ball's centre on the intersection of offset surfaces), more than two
   faces (face sets), a full round of three faces, and a corpus column (the
   corpus is edge requests).
