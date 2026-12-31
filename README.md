@@ -129,7 +129,8 @@ The full table is in [`corpus/RESULTS.md`](corpus/RESULTS.md).
 Made with the panel (above) by OCCT's chamfer, in the same strategies as
 fillets, and from cross-sections (a triangle each) where OCCT cannot: a
 distance that varies along the edge, and where its chamfer fails. Where
-chamfers meet at a corner their wedges are cut together, a mitre (inside
+chamfers meet at a corner, at any angle, straight edges or arcs, outward or
+inward (an L's top), their wedges are cut together, a mitre (inside
 corners filled, a mitre too; where an inside chamfer's square end, at one
 distance, meets the end face's two chamfered edges, alike, stock's corner,
 face for face; other corners of outside and inside chamfers are refused),

@@ -536,6 +536,122 @@ def test_other_mixed_corners_are_refused_by_name():
     assert "other than an inside chamfer's square end" in surface.applicable(shape, chamfers)
 
 
+def _outline(*pieces):
+    """A 10 mm slab over an outline: points joined by lines, a middle point
+    in brackets for an arc through it."""
+    import Part
+    from FreeCAD import Vector
+
+    edges = []
+    for k, piece in enumerate(pieces):
+        if isinstance(piece, list):
+            continue
+        after = pieces[(k + 1) % len(pieces)]
+        end = pieces[(k + 2) % len(pieces)] if isinstance(after, list) else after
+        a, b = Vector(*piece, 0), Vector(*end, 0)
+        edges.append(Part.Arc(a, Vector(*after[0], 0), b).toShape()
+                     if isinstance(after, list) else Part.makeLine(a, b))
+    return Part.Face(Part.Wire(edges)).extrude(Vector(0, 0, 10))
+
+
+def _outline_shape(name):
+    """A shape and its edges round one outline: a slab's top, or the foot of
+    a boss (the slab, standing on a plate)."""
+    import Part
+    from FreeCAD import Vector
+
+    slab = {
+        "l": lambda: _outline((0, 0), (20, 0), (20, 8), (8, 8), (8, 20), (0, 20)),
+        "hexagon": lambda: _outline(*[(10 * math.cos(k * math.pi / 3),
+                                       10 * math.sin(k * math.pi / 3)) for k in range(6)]),
+        "triangle": lambda: _outline((0, 0), (20, 0), (5, 15)),
+        "vee": lambda: _outline((0, 0), (20, 0), (20, 20), (10, 8), (0, 20)),
+        "d": lambda: _outline((0, -8), [(8, 0)], (0, 8)),
+        "bulge": lambda: _outline((0, 0), [(10, -3)], (20, 0), (20, 20), (0, 20)),
+        "bite": lambda: _outline((0, 0), [(10, 4)], (20, 0), (20, 20), (0, 20)),
+        "keyhole": lambda: Part.makeCylinder(8, 10).fuse(
+            Part.makeBox(20, 6, 10, Vector(0, -3, 0))).removeSplitter(),
+        "two-cylinders": lambda: Part.makeCylinder(8, 10).fuse(
+            Part.makeCylinder(8, 10, Vector(10, 0, 0))).removeSplitter(),
+    }[name.split("-foot")[0]]()
+    if not name.endswith("-foot"):
+        return slab, [e for e in slab.Edges if e.BoundBox.ZMin > 10 - 1e-6]
+    shape = Part.makeBox(80, 80, 4, Vector(-40, -40, -4)).fuse(slab).removeSplitter()
+    return shape, [e for e in shape.Edges
+                   if abs(e.BoundBox.ZMin) < 1e-6 and abs(e.BoundBox.ZMax) < 1e-6
+                   and e.BoundBox.XLength < 79 and e.BoundBox.YLength < 79]
+
+
+def _sizes(shape, edges, kind):
+    from freecad.blend import geometry
+
+    if kind == "equal":
+        return [(e, geometry.Chamfer(1.0)) for e in edges]
+    if kind == "arcs larger":
+        return [(e, geometry.Chamfer(0.5 if e.Curve.TypeId == "Part::GeomLine" else 2.5))
+                for e in edges]
+    out = []  # 1 on the flat the outline lies on, 2 on the walls
+    for edge in edges:
+        flat = next(f for f in geometry.adjacent_faces(shape, edge)
+                    if f.Surface.TypeId == "Part::GeomPlane" and abs(f.Surface.Axis.z) > 0.9)
+        out.append((edge, geometry.Chamfer(1.0, 2.0, geometry.first_point(shape, edge, flat))))
+    return out
+
+
+@pytest.mark.parametrize("kind", ["equal", "two distances"])
+@pytest.mark.parametrize("name", [
+    "l", "hexagon", "triangle", "vee", "d", "bulge", "bite", "keyhole", "two-cylinders",
+    "l-foot", "hexagon-foot", "keyhole-foot"])
+def test_chamfers_round_an_outline_meet_as_stocks_do(name, kind):
+    """Corners at any angle, arcs into them, and corners turning inward (an
+    L's top, a boss's foot), where each wedge ending at its edge's end left a
+    post standing: d^3/3 at a square corner, on a part that is valid."""
+    from freecad.blend import strategies, surface
+
+    shape, edges = _outline_shape(name)
+    chamfers = _sizes(shape, edges, kind)
+    built = surface.surface_built(shape, chamfers)
+    stock = strategies.build(shape, chamfers)
+    assert built.isValid() and len(built.Solids) == 1
+    assert built.cut(stock).Volume + stock.cut(built).Volume == pytest.approx(0, abs=1e-5)
+
+
+def test_an_arc_with_the_larger_chamfer_reaches_a_wall_leaning_away():
+    """Its wedge, square at the arc's end, left 2.9 mm3 standing there."""
+    from freecad.blend import strategies, surface
+
+    shape, edges = _outline_shape("bulge")
+    chamfers = _sizes(shape, edges, "arcs larger")
+    built = surface.surface_built(shape, chamfers)
+    stock = strategies.build(shape, chamfers)
+    assert built.isValid()
+    assert built.cut(stock).Volume + stock.cut(built).Volume == pytest.approx(0, abs=1e-5)
+
+
+@pytest.mark.parametrize("name", ["l", "hexagon", "vee", "d", "bulge", "keyhole", "l-foot"])
+def test_varying_chamfers_round_an_outline_are_built(name):
+    """Stock cannot vary a chamfer: 1 mm at every corner, 1.5 mid-edge, so
+    between stock's at 1 and at 1.5."""
+    from freecad.blend import geometry, strategies
+
+    shape, edges = _outline_shape(name)
+    law = geometry.Law([(0, 1.0), (0.5, 1.5), (1, 1.0)])
+    result, attempts = strategies.solve(
+        shape, [(e, geometry.Chamfer(1.0, law=law)) for e in edges])
+    assert result is not None, strategies.explain(attempts)
+    small, large = (abs(shape.makeChamfer(d, edges).Volume - shape.Volume) for d in (1.0, 1.5))
+    assert small < abs(result.Volume - shape.Volume) < large
+
+
+def test_a_curved_edge_with_no_wall_at_a_corner_is_refused_by_name():
+    """An arc leaving its corner nearly along the next wall."""
+    from freecad.blend import surface
+
+    shape = _outline((0, 0), [(10, -9)], (20, 0), (20, 20), (0, 20))
+    edges = [e for e in shape.Edges if e.BoundBox.ZMin > 10 - 1e-6]
+    assert "no wall to end on" in surface.applicable(shape, _sizes(shape, edges, "equal"))
+
+
 def test_a_chamfer_running_off_its_face_is_not_built_as_asked():
     """A wall 1 mm thick at its top, a 2 mm chamfer on it: a flat would cut
     right across onto the far side. Valid, and not what was asked."""

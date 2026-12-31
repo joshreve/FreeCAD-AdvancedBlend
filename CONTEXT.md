@@ -644,6 +644,29 @@ its length is not). Measured, 26.3:
   `d` on the wall). Not on `step-sliver-all-edges`: its inside chamfer has
   two distances (1, 0.05) and a rim edge 0.05 long, and stock fails there
   too (R1 still offered).
+- **Chamfers: round any outline (2026-12-27).** **A bug, valid and wrong:**
+  where two chamfers of one kind meet and the outline turns inward (an L's
+  top, a square boss's foot), each wedge ended at its edge's end and a post
+  was left standing (d^3/3 at a square corner), which the validator passed;
+  a varying chamfer round an L came out so. What is missing lies under both
+  chamfers run on past the corner, so their common part is cut (or filled)
+  too (`_turns_in`, `_turn_in`, `_overrun`: along the line, or round the arc
+  between faces turned about its axis; other curves refused there by name).
+  Corners at any angle, and arcs into them, are no longer refused. A curved
+  wedge ends square, which left 2.9 mm3 before a wall leaning away where the
+  arc's chamfer was the larger (equal ones hide it: the neighbour's wedge
+  covers it): its end section is carried on and trimmed at the wall
+  (`_run_outs`). Keep what lies before the wall rather than cut what lies
+  past it: round a curved wall the run comes out beside the piece past it.
+  Against stock's (no symmetric difference), equal, unequal and with two
+  distances: L, hexagon, triangle, vee, D, an arc bulging out or in, a
+  keyhole, two cylinders fused, and an L's, a hexagon's and a keyhole's
+  foot. More faces than stock's on the last cylinders and the keyhole (the
+  cones stay in pieces). At a spline's end the chamfer runs on along the
+  tangent, stock's along the curve: 0.05 mm3 apart at 2 beside 0.5. Refused:
+  a curved edge leaving its corner nearly along the next wall (stock fails
+  too). Corpora unchanged. Left: a D's uprights (seams along a cylinder, so
+  `law-round-a-d`), other mixed corners, pipes.
 - **Demo (2026-12-19).** `demo/make_demo.py` builds
   `demo/AdvancedBlend-demo.FCStd` (now `AdvancedBlend-fillet-demo.FCStd`)
   from 33 corpus cases: before, stock's Part

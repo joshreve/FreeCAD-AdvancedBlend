@@ -153,33 +153,168 @@ def _chamfer_corners(shape, meeting):
     """Why chamfers meeting at corners cannot be cut together, or ``None``.
 
     A chamfer is flat across, so where convex ones meet, the union of their
-    wedges, each running the whole edge, cuts the mitre exactly: no patch;
-    where concave ones meet, the union of theirs fills the inside mitre.
-    Straight edges between flat faces, square at their ends, so that each
-    wedge stops on the faces the other chamfers cross. Not an outside
-    chamfer meeting an inside one at a corner: what one cuts the other fills,
-    and their union is not the corner either would make.
+    wedges, each running the whole edge and on to the walls at its ends, cuts
+    the mitre exactly: no patch; where concave ones meet, the union of theirs
+    fills the inside mitre. Where the outline turns inward (an L's top, a
+    square boss's foot) the mitre lies past both edges' ends (``_turn_in``).
+    An outside chamfer meeting an inside one is a ``MixedCorner`` or refused:
+    what one cuts the other fills.
     """
-    edges, convex = [], []
-    for pair in meeting:
-        for spec in pair:
-            if not any(spec[0].isSame(e) for e in edges):
-                edges.append(spec[0])
-    for edge in edges:
-        if not is_flat(shape, edge):
-            return "chamfers meet at a corner where an edge is not straight between flat faces"
-        if _reaching_ends(shape, edge, (0.0, 1.0)) is not None:
-            return "chamfers meet at a corner where an edge ends on a leaning wall"
-        convex.append(_convexity(shape, edge, geometry.adjacent_faces(shape, edge)))
-    specs = {id(s): s for pair in meeting for s in pair}
+    specs = list({id(s): s for pair in meeting for s in pair}.values())
     for a, b in meeting:
-        i = next(k for k, e in enumerate(edges) if e.isSame(a[0]))
-        j = next(k for k, e in enumerate(edges) if e.isSame(b[0]))
-        if convex[i] != convex[j]:
-            corner = mixed_corner(shape, list(specs.values()), _join(a[0], b[0]))
+        point = _join(a[0], b[0])
+        for spec in (a, b):
+            if not is_flat(shape, spec[0]) and _end_at(shape, spec[0], point) is None:
+                return "chamfers meet at a corner where a curved edge has no wall to end on"
+        convex = [_convexity(shape, s[0], geometry.adjacent_faces(shape, s[0]))
+                  for s in (a, b)]
+        if convex[0] != convex[1]:
+            corner = mixed_corner(shape, specs, point)
             if isinstance(corner, str):
                 return corner
+        elif _turns_in(shape, a[0], b[0], point, convex[0]) and \
+                not isinstance(mixed_corner(shape, specs, point), MixedCorner):
+            for spec in (a, b):
+                reason = _cannot_overrun(shape, spec[0])
+                if reason is not None:
+                    return reason
     return None
+
+
+def _turns_in(shape, a, b, point, convex):
+    """Does the outline turn inward from ``a`` to ``b``, both convex or both
+    concave? At an L's top, ``b`` leaves on the open side of ``a``'s wall; at
+    a square boss's foot, on the solid side of it."""
+    faces_a, faces_b = (geometry.adjacent_faces(shape, e) for e in (a, b))
+    wall = [f for f in faces_a if not any(f.isSame(g) for g in faces_b)]
+    if len(wall) != 1:
+        return False  # no face in common
+    first, _last = _oriented(b)
+    u = first if (b.valueAt(first) - point).Length < 1e-7 else _last
+    away = b.tangentAt(u)
+    if (b.valueAt(0.5 * (b.FirstParameter + b.LastParameter)) - point).dot(away) < 0:
+        away = away * -1.0
+    lean = away.dot(_normal(wall[0], point))
+    return lean > 1e-7 if convex else lean < -1e-7
+
+
+def _cannot_overrun(shape, edge):
+    """Why a chamfer cannot be carried on past ``edge``'s end, or ``None``:
+    a straight edge between flats, or an arc between faces turned about its
+    axis, runs on as itself."""
+    if is_flat(shape, edge):
+        return None
+    if edge.Curve.TypeId == "Part::GeomCircle":
+        centre, axis = edge.Curve.Center, edge.Curve.Axis
+        if all(_turned_about(f.Surface, centre, axis)
+               for f in geometry.adjacent_faces(shape, edge)):
+            return None
+    return ("chamfers meet where the outline turns inward, at an edge that is neither "
+            "straight nor an arc")
+
+
+def _turned_about(surface, centre, axis):
+    if surface.TypeId not in ("Part::GeomPlane", "Part::GeomCylinder", "Part::GeomCone"):
+        return False
+    if abs(abs(surface.Axis.dot(axis)) - 1.0) > 1e-9:
+        return False
+    return surface.TypeId == "Part::GeomPlane" or \
+        (surface.Center - centre).cross(axis).Length < 1e-7
+
+
+def _turn_in(shape, a, b):
+    """What two chamfers' wedges leave out where the outline turns inward:
+    past the ends of both edges, all that lies under both chamfers run on
+    (each cut alone would go too far, into the other's side)."""
+    point = _join(a[0], b[0])
+    size = max(geometry.largest(a), geometry.largest(b))
+    ways = []
+    for spec in (a, b):
+        first, last = _oriented(spec[0])
+        near = first if (spec[0].valueAt(first) - point).Length < 1e-7 else last
+        ways.append(spec[0].tangentAt(near))
+    # The two far lines cross within (d1 + d2) / sin of the corner.
+    past = 3.0 * size / max(ways[0].cross(ways[1]).Length, 0.05)
+    both = _overrun(shape, a, point, past).common(_overrun(shape, b, point, past))
+    if len(both.Solids) != 1:
+        raise RuntimeError("the chamfers could not be carried on to where they meet")
+    return both.Solids[0]
+
+
+def _end_at(shape, edge, point):
+    """The ``_End`` of ``edge`` at ``point``, or ``None``."""
+    first, last = _oriented(edge)
+    if (edge.valueAt(first) - point).Length < 1e-7:
+        return _end(shape, edge, first, -1.0)
+    return _end(shape, edge, last, 1.0)
+
+
+def _run_outs(shape, spec):
+    """What a curved edge's wedge, square at its ends, leaves standing before
+    a wall leaning away from it: its section there carried on, round the arc
+    or straight along another curve's tangent, and trimmed at the wall. (A
+    straight edge's wedge reaches its walls itself.)"""
+    import Part
+
+    edge = spec[0]
+    if edge.isClosed() or is_flat(shape, edge) or along(shape, edge):
+        return []
+    faces = geometry.adjacent_faces(shape, edge)
+    solids = []
+    for vertex in edge.Vertexes:
+        point = vertex.Point
+        end = _end_at(shape, edge, point)
+        if end is None or end.square:
+            continue  # it runs on into the next edge, or ends on its wall
+        section = profile_for(shape, spec)(
+            point, [_normal(f, point) for f in faces], _size_at(spec, point),
+            _convexity(shape, edge, faces), _law(spec).section)
+        width = max((v.Point - point).Length for v in section.Vertexes)
+        reach = REACH[0] * width / end.facing
+        face = Part.Face(section)
+        if _cannot_overrun(shape, edge) is None:
+            circle = edge.Curve
+            axis = circle.Axis
+            if axis.cross(point - circle.Center).dot(end.tangent) < 0:
+                axis = axis * -1.0
+            run = face.revolve(circle.Center, axis,
+                               min(math.degrees(reach / circle.Radius), 80.0))
+        else:
+            run = face.extrude(end.tangent * reach)
+        size = 10.0 * (reach + width) + edge.Length
+        beyond = end.beyond(size, section.discretize(24), end.tangent * reach)
+        if len(end.walls) == 1:
+            # What lies before the wall, not what is left of past it: round a
+            # curved wall the run comes out beside the piece past it.
+            wall = end.walls[0]
+            before = beyond[0].copy()
+            before.translate((wall.normal if wall.flat else end.tangent) * -size)
+            kept = run.common(before)
+        else:
+            kept = run.cut(beyond)
+        solids += [x for x in kept.Solids if x.Volume > 1e-9]
+    return solids
+
+
+def _overrun(shape, spec, point, past):
+    """``spec``'s wedge at the size it has at ``point``, carried ``past`` the
+    corner both ways: along the line, or round the arc."""
+    import Part
+
+    edge = spec[0]
+    faces = geometry.adjacent_faces(shape, edge)
+    section = profile_for(shape, spec)(
+        point, [_normal(f, point) for f in faces], _size_at(spec, point),
+        _convexity(shape, edge, faces), _law(spec).section)
+    face = Part.Face(section)
+    if edge.Curve.TypeId == "Part::GeomLine":
+        way = edge.Curve.Direction * past
+        face.translate(way * -1.0)
+        return face.extrude(way * 2.0)
+    circle = edge.Curve
+    turn = min(math.degrees(past / circle.Radius), 80.0)
+    face.rotate(circle.Center, circle.Axis, -turn)
+    return face.revolve(circle.Center, circle.Axis, 2.0 * turn)
 
 
 class MixedCorner:
@@ -218,6 +353,9 @@ def mixed_corner(shape, specs, point):
     if abs(inside[0][1].ratio - 1.0) > 1e-9:
         return ("an outside chamfer meets an inside one at a corner, and the inside one "
                 "has two distances")
+    if not all(is_flat(shape, spec[0]) for spec in at):
+        return ("an outside chamfer meets an inside one at a corner where an edge is not "
+                "straight between flat faces")
     d = inside[0][1].distance
     faces = geometry.adjacent_faces(shape, inside[0][0])
     pairs = []  # each outside chamfer's (on the end face, on the inside's face)
@@ -493,6 +631,16 @@ def build_chamfers(shape, specs, together=False):
                           span=_short_of(spec, mixed))
             name_from_edge(built.solid, shape, spec[0])
             (cut if built.convex else fill).append(built.solid)
+            (cut if built.convex else fill).extend(_run_outs(shape, spec))
+        for a, b in pairs:
+            if smooth_join(a[0], b[0]):
+                continue
+            point = _join(a[0], b[0])
+            convex = [_convexity(shape, s[0], geometry.adjacent_faces(shape, s[0]))
+                      for s in (a, b)]
+            if convex[0] == convex[1] and _turns_in(shape, a[0], b[0], point, convex[0]) \
+                    and not any((m.point - point).Length < 1e-7 for m in mixed):
+                (cut if convex[0] else fill).append(_turn_in(shape, a, b))
         result = shape
         if fill:
             result = result.fuse(fill[0] if len(fill) == 1 else fill[0].fuse(fill[1:]))
